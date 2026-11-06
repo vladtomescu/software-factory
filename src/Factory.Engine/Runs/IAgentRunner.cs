@@ -1,0 +1,35 @@
+namespace Factory.Engine.Runs;
+
+/// <summary>What one agent run needs. The runner builds every Claude argument from it.</summary>
+public sealed record AgentRunRequest
+{
+    /// <summary>The client's root folder. The run starts here, so the client's rules load.</summary>
+    public required string ClientRoot { get; init; }
+
+    /// <summary>The job's worktree. The run gets access to it through <c>--add-dir</c>.</summary>
+    public required string WorktreeFolder { get; init; }
+
+    /// <summary>The job's folder. The role prompt file stays here during the run.</summary>
+    public required string JobFolder { get; init; }
+
+    /// <summary>The role prompt kept in the common repo.</summary>
+    public required string CommonPrompt { get; init; }
+
+    /// <summary>The client's text for the same role, appended after the common prompt. Null when the client adds none.</summary>
+    public string? ClientAddition { get; init; }
+
+    public required string Model { get; init; }
+
+    /// <summary>Tool allow-rules of the role. The texts <c>{worktree}</c> and <c>{jobFolder}</c> in a rule become those paths with forward slashes.</summary>
+    public required IReadOnlyList<string> AllowList { get; init; }
+
+    /// <summary>The run and its child processes end after this time.</summary>
+    public required TimeSpan TimeLimit { get; init; }
+}
+
+/// <summary>Runs one agent and reports how it ended.</summary>
+public interface IAgentRunner
+{
+    /// <summary>Runs the agent. Cancelling <paramref name="cancellationToken"/> kills the run and throws; an expired time limit or a start failure returns a failed result. An allow rule the guard refuses throws <see cref="ArgumentException"/> and starts nothing.</summary>
+    Task<RunResult> RunAsync(AgentRunRequest request, CancellationToken cancellationToken = default);
+}

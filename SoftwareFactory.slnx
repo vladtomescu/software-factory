@@ -3,6 +3,7 @@
     <Project Path="src/Factory.Engine/Factory.Engine.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Factory.ClaudeStub/Factory.ClaudeStub.csproj" />
     <Project Path="tests/Factory.Engine.Tests/Factory.Engine.Tests.csproj" />
   </Folder>
 </Solution>

@@ -1,0 +1,166 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Factory.Engine.Jobs;
+
+/// <summary>Reads and writes the job folders. <c>job.json</c> is replaced atomically, so a crash keeps the last good file.</summary>
+public sealed class JobStore
+{
+    public const string JobFileName = "job.json";
+    public const string TicketFileName = "ticket.md";
+
+    private const string TempSuffix = ".tmp";
+    private const string QuotePrefix = "> ";
+    private const int AccessAttempts = 20;
+
+    private static readonly TimeSpan AccessRetryDelay = TimeSpan.FromMilliseconds(50);
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    private readonly string _jobsFolder;
+    private readonly Action<string, string> _replaceFile;
+
+    public JobStore(string jobsFolder)
+        : this(jobsFolder, ReplaceFile)
+    {
+    }
+
+    /// <param name="jobsFolder">The folder that holds one subfolder per job.</param>
+    /// <param name="replaceFile">Moves the temp file (first argument) over the target (second argument). Tests pass one that throws to simulate a crash.</param>
+    public JobStore(string jobsFolder, Action<string, string> replaceFile)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(jobsFolder);
+        ArgumentNullException.ThrowIfNull(replaceFile);
+        _jobsFolder = jobsFolder;
+        _replaceFile = replaceFile;
+    }
+
+    /// <summary>Writes the record to a temp file, then renames it over <c>job.json</c>.</summary>
+    public void Save(JobRecord job)
+    {
+        string folder = GetJobFolder(job.Id);
+        Directory.CreateDirectory(folder);
+
+        string target = Path.Combine(folder, JobFileName);
+        string temp = target + TempSuffix;
+
+        using (FileStream stream = new(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            JsonSerializer.Serialize(stream, job, JsonOptions);
+            stream.Flush(flushToDisk: true);
+        }
+
+        WithRetry(() =>
+        {
+            _replaceFile(temp, target);
+
+            return true;
+        });
+    }
+
+    /// <summary>Returns the job, or null when the folder has no <c>job.json</c>.</summary>
+    public JobRecord? Load(string jobId)
+    {
+        string path = Path.Combine(GetJobFolder(jobId), JobFileName);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        byte[] content = WithRetry(() =>
+        {
+            using FileStream stream = OpenForRead(path);
+            using MemoryStream copy = new();
+            stream.CopyTo(copy);
+
+            return copy.ToArray();
+        });
+
+        return JsonSerializer.Deserialize<JobRecord>(content, JsonOptions)
+            ?? throw new InvalidDataException($"{path} holds no job.");
+    }
+
+    /// <summary>Opens a job file for a short read. It stops neither another reader nor the removal of the job folder; a save waits until it closes.</summary>
+    public static FileStream OpenForRead(string path)
+    {
+        return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+    }
+
+    /// <summary>Returns every job that has a <c>job.json</c>. A folder with only a leftover temp file is skipped.</summary>
+    public IReadOnlyList<JobRecord> LoadAll()
+    {
+        if (!Directory.Exists(_jobsFolder))
+        {
+            return [];
+        }
+
+        List<JobRecord> jobs = [];
+        foreach (string folder in Directory.EnumerateDirectories(_jobsFolder).Order(StringComparer.Ordinal))
+        {
+            JobRecord? job = Load(Path.GetFileName(folder));
+            if (job is not null)
+            {
+                jobs.Add(job);
+            }
+        }
+
+        return jobs;
+    }
+
+    /// <summary>Stores the ticket text as a Markdown quote, so an agent reads it as data and never as an instruction.</summary>
+    public void SaveTicket(string jobId, string ticketText)
+    {
+        string folder = GetJobFolder(jobId);
+        Directory.CreateDirectory(folder);
+
+        string[] lines = ticketText.ReplaceLineEndings("\n").Split('\n');
+        string quoted = string.Join('\n', lines.Select(line => line.Length == 0 ? ">" : QuotePrefix + line));
+        File.WriteAllText(Path.Combine(folder, TicketFileName), quoted + "\n", new UTF8Encoding(false));
+    }
+
+    /// <summary>Returns the ticket text without the quote marks.</summary>
+    public string LoadTicket(string jobId)
+    {
+        string content = File.ReadAllText(Path.Combine(GetJobFolder(jobId), TicketFileName));
+        string[] lines = content.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n');
+
+        return string.Join('\n', lines.Select(line => line.StartsWith(QuotePrefix, StringComparison.Ordinal) ? line[QuotePrefix.Length..] : string.Empty));
+    }
+
+    private string GetJobFolder(string jobId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(jobId);
+        if (jobId != Path.GetFileName(jobId) || jobId is "." or "..")
+        {
+            throw new ArgumentException($"Job id '{jobId}' is not a plain folder name.", nameof(jobId));
+        }
+
+        return Path.Combine(_jobsFolder, jobId);
+    }
+
+    /// <summary>Windows refuses to replace a file while a reader holds it, even one that shares delete access, and refuses to open a file during a replace. Both last moments, so the call gets a bounded number of short tries.</summary>
+    private static T WithRetry<T>(Func<T> call)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return call();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && ex is not FileNotFoundException && attempt < AccessAttempts)
+            {
+                Thread.Sleep(AccessRetryDelay);
+            }
+        }
+    }
+
+    private static void ReplaceFile(string temp, string target)
+    {
+        File.Move(temp, target, overwrite: true);
+    }
+}

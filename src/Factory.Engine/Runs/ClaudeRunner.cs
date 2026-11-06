@@ -1,0 +1,177 @@
+using System.Diagnostics;
+using System.Text;
+using Factory.Engine.Processes;
+
+namespace Factory.Engine.Runs;
+
+/// <summary>The only class that starts Claude, so a change in how Claude is billed or started touches one place.</summary>
+/// <remarks>The argument order follows the engine combination probe. The prompt comes right after <c>-p</c>, because <c>--add-dir</c> and <c>--allowedTools</c> are variadic and swallow a trailing prompt; both use the <c>=</c> form with one value. The role text travels through <c>--append-system-prompt-file</c>, so its length cannot break the command line. The child gets no <c>CLAUDE*</c> or <c>ANTHROPIC*</c> variable, so it uses the stored login, and its stdin is closed.</remarks>
+public sealed class ClaudeRunner : IAgentRunner
+{
+    public const string WorktreePlaceholder = "{worktree}";
+    public const string JobFolderPlaceholder = "{jobFolder}";
+
+    private static readonly string[] RemovedVariablePrefixes = ["CLAUDE", "ANTHROPIC"];
+
+    private readonly string _claudePath;
+
+    public ClaudeRunner(string claudePath = "claude")
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(claudePath);
+        _claudePath = claudePath;
+    }
+
+    public async Task<RunResult> RunAsync(AgentRunRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        string promptFile = Path.Combine(request.JobFolder, $"system-prompt-{Guid.NewGuid():N}.md");
+        ProcessStartInfo startInfo = BuildStartInfo(request, promptFile);
+
+        try
+        {
+            Directory.CreateDirectory(request.JobFolder);
+            File.WriteAllText(promptFile, BuildSystemPrompt(request), new UTF8Encoding(false));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return StartFailed($"Could not write the role prompt to {promptFile}: {ex.Message}");
+        }
+
+        try
+        {
+            using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(request.TimeLimit);
+
+            ChildProcessResult child = await ChildProcess.RunAsync(startInfo, killOnClose: true, limit.Token);
+            if (child.StartFailure is not null)
+            {
+                return StartFailed(child.StartFailure);
+            }
+
+            if (child.WasKilled)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                return TimedOut(request.TimeLimit);
+            }
+
+            return RunClassifier.Classify(child.ExitCode, Encoding.UTF8.GetString(child.Stdout), Encoding.UTF8.GetString(child.Stderr));
+        }
+        finally
+        {
+            DeleteQuietly(promptFile);
+        }
+    }
+
+    /// <summary>Builds the Claude arguments for a request. Throws <see cref="ArgumentException"/> for an allow rule that <see cref="AllowListGuard"/> refuses.</summary>
+    /// <param name="request">The run.</param>
+    /// <param name="promptFile">The file that holds the role prompt.</param>
+    public static IReadOnlyList<string> BuildArguments(AgentRunRequest request, string promptFile)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.Model);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.CommonPrompt);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.WorktreeFolder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.JobFolder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(promptFile);
+
+        string worktree = ToForwardSlashes(request.WorktreeFolder);
+        string jobFolder = ToForwardSlashes(request.JobFolder);
+        string startFolder = ToForwardSlashes(request.ClientRoot);
+        List<string> rules = [];
+        foreach (string rule in request.AllowList)
+        {
+            string resolved = rule.Replace(WorktreePlaceholder, worktree, StringComparison.Ordinal).Replace(JobFolderPlaceholder, jobFolder, StringComparison.Ordinal).Trim();
+            string? problem = AllowListGuard.FindProblem(rule) ?? AllowListGuard.FindProblem(resolved, jobFolder, startFolder);
+            if (problem is not null)
+            {
+                throw new ArgumentException($"Allow rule '{rule}' is refused. {problem}", nameof(request));
+            }
+
+            rules.Add(resolved);
+        }
+
+        return
+        [
+            "-p",
+            BuildPrompt(request),
+            "--model",
+            request.Model,
+            "--output-format",
+            "json",
+            "--append-system-prompt-file",
+            promptFile,
+            "--permission-mode",
+            "dontAsk",
+            "--setting-sources",
+            "project",
+            "--add-dir=" + request.WorktreeFolder,
+            "--allowedTools=" + string.Join(',', rules),
+        ];
+    }
+
+    private ProcessStartInfo BuildStartInfo(AgentRunRequest request, string promptFile)
+    {
+        IReadOnlyList<string> arguments = BuildArguments(request, promptFile);
+
+        ProcessStartInfo startInfo = new(_claudePath) { WorkingDirectory = request.ClientRoot };
+        foreach (string argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        List<string> removed = startInfo.Environment.Keys
+            .Where(name => RemovedVariablePrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        foreach (string name in removed)
+        {
+            startInfo.Environment.Remove(name);
+        }
+
+        return startInfo;
+    }
+
+    private static string BuildPrompt(AgentRunRequest request)
+    {
+        return $"Do the work your role prompt describes. Job folder: {request.JobFolder}. Worktree: {request.WorktreeFolder}.";
+    }
+
+    private static string BuildSystemPrompt(AgentRunRequest request)
+    {
+        return string.IsNullOrWhiteSpace(request.ClientAddition)
+            ? request.CommonPrompt
+            : request.CommonPrompt.TrimEnd() + "\n\n" + request.ClientAddition.Trim();
+    }
+
+    private static string ToForwardSlashes(string path)
+    {
+        return path.Replace('\\', '/').TrimEnd('/');
+    }
+
+    private static void DeleteQuietly(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A prompt file left behind in the job folder does no harm.
+        }
+    }
+
+    private static RunResult StartFailed(string message)
+    {
+        return new RunResult { Outcome = RunOutcome.Failed, ExitCode = -1, Message = message };
+    }
+
+    private static RunResult TimedOut(TimeSpan limit)
+    {
+        return new RunResult
+        {
+            Outcome = RunOutcome.Failed,
+            ExitCode = -1,
+            Message = $"The run passed its time limit of {limit.TotalMinutes:0.##} minutes and was ended with its child processes.",
+        };
+    }
+}

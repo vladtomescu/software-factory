@@ -1,0 +1,1 @@
+{"type":"result","subtype":"success","is_error":false,"result":"ZEBRAQUILL7","session_id":"00000000-0000-0000-0000-000000000201","duration_ms":3503,"total_cost_usd":0.052236099999999994,"usage":{"input_tokens":2,"cache_creation_input_tokens":12254,"cache_read_input_tokens":30861,"output_tokens":13},"permission_denials":[],"terminal_reason":"completed","api_error_status":null}

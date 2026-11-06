@@ -1,0 +1,1 @@
+{"type":"result","subtype":"success","is_error":true,"result":"The agent stopped with an error.","session_id":"00000000-0000-0000-0000-000000000001","duration_ms":900,"total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0},"permission_denials":[],"terminal_reason":"api_error","api_error_status":500}

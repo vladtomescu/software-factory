@@ -1,0 +1,636 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Factory.Engine.Clients;
+using Factory.Engine.Jobs;
+using Xunit;
+
+namespace Factory.Engine.Tests;
+
+public sealed class ClientScriptsTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "factory-client-" + Guid.NewGuid().ToString("N"));
+    private readonly string _clientFolder;
+    private readonly string _jobFolder;
+
+    public ClientScriptsTests()
+    {
+        _clientFolder = Path.Combine(_root, "client");
+        _jobFolder = Path.Combine(_root, "job");
+        CopyFolder(Path.Combine(AppContext.BaseDirectory, "Fixtures", "client"), _clientFolder);
+        Directory.CreateDirectory(_jobFolder);
+    }
+
+    public void Dispose()
+    {
+        foreach (string pidFile in Directory.GetFiles(_jobFolder, "*.pid"))
+        {
+            TestProcesses.Stop(pidFile);
+        }
+
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+    }
+
+    private static void CopyFolder(string source, string target)
+    {
+        Directory.CreateDirectory(target);
+        foreach (string file in Directory.GetFiles(source))
+        {
+            File.Copy(file, Path.Combine(target, Path.GetFileName(file)));
+        }
+
+        foreach (string folder in Directory.GetDirectories(source))
+        {
+            CopyFolder(folder, Path.Combine(target, Path.GetFileName(folder)));
+        }
+    }
+
+    private ClientScripts LoadScripts()
+    {
+        return new ClientScripts(ClientConfig.Load(_clientFolder));
+    }
+
+    private void SetExitCode(int code)
+    {
+        File.WriteAllText(Path.Combine(_jobFolder, "exit.txt"), code.ToString());
+    }
+
+    private void EditConfig(Action<JsonObject> edit)
+    {
+        string file = Path.Combine(_clientFolder, ClientConfig.ConfigFileName);
+        JsonObject root = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+        edit(root);
+        File.WriteAllText(file, root.ToJsonString());
+    }
+
+    [Fact]
+    public void Load_ValidFolder_ReadsEveryField()
+    {
+        ClientConfig config = ClientConfig.Load(_clientFolder);
+
+        Assert.Equal(_clientFolder, config.RootFolder, ignoreCase: true);
+        Assert.Equal(5100, config.Port);
+        Assert.Equal(1, config.Concurrency);
+        Assert.Equal(3, config.Rounds);
+        Assert.Equal(30, config.TimeLimits["builder"]);
+        Assert.Equal(new RoleModel("sonnet", "sonnet", "sonnet"), config.Models["verifier"]);
+        Assert.Equal(["Read", "Write({jobFolder}/spec.md)"], config.AllowLists["spec-writer"]);
+        Assert.Equal(["secrets/", ".git/"], config.ProtectedPaths);
+        Assert.Equal("main", config.RepoTargets["app"]);
+        Assert.Equal(new DisplayNames("ticket", "change"), config.DisplayNames);
+        Assert.Equal(new PanelConfig("brief", "Brief", "panels/collect.ps1", "prompts/brief.md", "out/brief.md"), Assert.Single(config.Panels));
+        Assert.Equal(new JobActionConfig("ui", "sandbox", "Open sandbox", "actions/start.ps1", "actions/stop.ps1"), Assert.Single(config.JobActions));
+    }
+
+    [Fact]
+    public void Load_NoPanelsOrActions_StillLoads()
+    {
+        EditConfig(root =>
+        {
+            root.Remove("panels");
+            root.Remove("jobActions");
+        });
+
+        ClientConfig config = ClientConfig.Load(_clientFolder);
+
+        Assert.Empty(config.Panels);
+        Assert.Empty(config.JobActions);
+    }
+
+    [Theory]
+    [InlineData("rootFolder")]
+    [InlineData("port")]
+    [InlineData("concurrency")]
+    [InlineData("rounds")]
+    [InlineData("timeLimits")]
+    [InlineData("models")]
+    [InlineData("allowLists")]
+    [InlineData("protectedPaths")]
+    [InlineData("repoTargets")]
+    [InlineData("displayNames")]
+    public void Load_MissingTopLevelField_StopsAndNamesTheField(string field)
+    {
+        EditConfig(root => root.Remove(field));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains($"'{field}", ex.Message);
+    }
+
+    [Fact]
+    public void Load_MissingChangeDisplayName_NamesTheNestedField()
+    {
+        EditConfig(root => root["displayNames"]!.AsObject().Remove("change"));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'displayNames.change'", ex.Message);
+    }
+
+    [Fact]
+    public void Load_PanelWithoutPrompt_NamesTheIndexedField()
+    {
+        EditConfig(root => root["panels"]![0]!.AsObject().Remove("prompt"));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'panels[0].prompt'", ex.Message);
+    }
+
+    [Fact]
+    public void Load_ActionWithoutStopScript_NamesTheIndexedField()
+    {
+        EditConfig(root => root["jobActions"]![0]!.AsObject().Remove("stopScript"));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'jobActions[0].stopScript'", ex.Message);
+    }
+
+    [Fact]
+    public void Load_NonPositiveRounds_NamesTheField()
+    {
+        EditConfig(root => root["rounds"] = 0);
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'rounds'", ex.Message);
+    }
+
+    [Fact]
+    public void Load_RequiredScriptMissing_NamesTheScript()
+    {
+        File.Delete(Path.Combine(_clientFolder, "scripts", "cleanup.ps1"));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("scripts/cleanup.ps1", ex.Message);
+    }
+
+    [Fact]
+    public void Load_PanelScriptOutsideRootFolder_Throws()
+    {
+        EditConfig(root => root["panels"]![0]!["collectScript"] = "../outside.ps1");
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("outside the root folder", ex.Message);
+    }
+
+    [Fact]
+    public async Task Load_PanelScriptElsewhereInRootFolder_RunsIt()
+    {
+        string shared = Path.Combine(_root, "shared");
+        Directory.CreateDirectory(shared);
+        WriteScript(Path.Combine(shared, "collect.ps1"), "@{ items = 9 } | ConvertTo-Json -Compress");
+        EditConfig(root =>
+        {
+            root["rootFolder"] = "..";
+            root["panels"]![0]!["collectScript"] = "../shared/collect.ps1";
+        });
+
+        ClientConfig config = ClientConfig.Load(_clientFolder);
+        ScriptResult result = await new ClientScripts(config).CollectPanelAsync(config.Panels[0]);
+
+        Assert.Equal(_root, config.RootFolder, ignoreCase: true);
+        Assert.Equal(9, result.Json!.Value.GetProperty("items").GetInt32());
+    }
+
+    [Fact]
+    public void Load_AbsoluteRootFolder_IsKept()
+    {
+        EditConfig(root => root["rootFolder"] = _root);
+
+        Assert.Equal(_root, ClientConfig.Load(_clientFolder).RootFolder, ignoreCase: true);
+    }
+
+    [Fact]
+    public void Load_RootFolderDoesNotExist_NamesTheField()
+    {
+        EditConfig(root => root["rootFolder"] = "no-such-folder");
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'rootFolder'", ex.Message);
+    }
+
+    [Fact]
+    public void Load_RoleModels_HoldEveryRiskRoute()
+    {
+        ClientConfig config = ClientConfig.Load(_clientFolder);
+
+        Assert.Equal("opus", config.Models["spec-writer"].For(JobRisk.Low));
+        Assert.Equal("sonnet", config.Models["verifier"].For(JobRisk.High));
+        Assert.Equal("sonnet", config.Models["builder"].For(JobRisk.Low));
+        Assert.Equal("sonnet", config.Models["builder"].For(JobRisk.Medium));
+        Assert.Equal("opus", config.Models["builder"].For(JobRisk.High));
+        Assert.Equal("sonnet", config.Models["reviewer-code"].For(JobRisk.Low));
+        Assert.Equal("opus", config.Models["reviewer-code"].For(JobRisk.Medium));
+        Assert.Equal("opus", config.Models["reviewer-code"].For(JobRisk.High));
+        Assert.Equal("opus", config.Models["reviewer-security"].For(JobRisk.Low));
+    }
+
+    [Fact]
+    public void Load_RoleModelMissesARisk_NamesRoleAndRisk()
+    {
+        EditConfig(root => root["models"]!["builder"]!.AsObject().Remove("high"));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'models.builder.high'", ex.Message);
+    }
+
+    public static TheoryData<string> Roles()
+    {
+        TheoryData<string> roles = [];
+        foreach (string role in ClientConfig.RequiredRoles)
+        {
+            roles.Add(role);
+        }
+
+        return roles;
+    }
+
+    [Theory]
+    [MemberData(nameof(Roles))]
+    public void Load_RoleMissesTimeLimit_NamesTheRole(string role)
+    {
+        EditConfig(root => root["timeLimits"]!.AsObject().Remove(role));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains($"'{role}'", ex.Message);
+        Assert.Contains("timeLimits", ex.Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(Roles))]
+    public void Load_RoleTimeLimitNotAboveZero_NamesTheRole(string role)
+    {
+        EditConfig(root => root["timeLimits"]![role] = 0);
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains($"'{role}'", ex.Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(Roles))]
+    public void Load_RoleMissesModel_NamesTheRole(string role)
+    {
+        EditConfig(root => root["models"]!.AsObject().Remove(role));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains($"'{role}'", ex.Message);
+        Assert.Contains("models", ex.Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(Roles))]
+    public void Load_RoleMissesAllowList_NamesTheRole(string role)
+    {
+        EditConfig(root => root["allowLists"]!.AsObject().Remove(role));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains($"'{role}'", ex.Message);
+        Assert.Contains("allowLists", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("timeLimits")]
+    [InlineData("models")]
+    [InlineData("allowLists")]
+    public void Load_EmptyRoleMap_NamesARole(string field)
+    {
+        EditConfig(root => root[field] = new JsonObject());
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains($"'{ClientConfig.RequiredRoles[0]}'", ex.Message);
+    }
+
+    [Fact]
+    public void Load_EmptyAllowList_NamesTheRole()
+    {
+        EditConfig(root => root["allowLists"]!["builder"] = new JsonArray());
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'builder'", ex.Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(RefusedAllowRules.All), MemberType = typeof(RefusedAllowRules))]
+    public void Load_RefusedAllowRule_StopsAndNamesRoleAndRule(string rule)
+    {
+        EditConfig(root => root["allowLists"]!["verifier"]!.AsArray().Add(rule));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'verifier'", ex.Message);
+        Assert.Contains($"'{rule}'", ex.Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(RefusedAllowRules.Accepted), MemberType = typeof(RefusedAllowRules))]
+    public void Load_AcceptedAllowRule_Loads(string rule)
+    {
+        EditConfig(root => root["allowLists"]!["verifier"]!.AsArray().Add(rule));
+
+        Assert.Contains(rule, ClientConfig.Load(_clientFolder).AllowLists["verifier"]);
+    }
+
+    [Fact]
+    public void Load_NoConfigFile_Throws()
+    {
+        File.Delete(Path.Combine(_clientFolder, ClientConfig.ConfigFileName));
+
+        Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+    }
+
+    [Theory]
+    [InlineData(0, ScriptOutcome.Success)]
+    [InlineData(1, ScriptOutcome.Failure)]
+    [InlineData(2, ScriptOutcome.EnvironmentFailure)]
+    public async Task ChecksAsync_ExitCode_MapsToOutcomeAndKeepsJsonAndStderr(int exitCode, ScriptOutcome expected)
+    {
+        SetExitCode(exitCode);
+
+        ScriptResult result = await LoadScripts().ChecksAsync(_jobFolder);
+
+        Assert.Equal(exitCode, result.ExitCode);
+        Assert.Equal(expected, result.Outcome);
+        Assert.Equal("checks", result.Json!.Value.GetProperty("script").GetString());
+        Assert.Equal(_jobFolder, result.Json.Value.GetProperty("jobFolder").GetString());
+        Assert.Equal(exitCode == 0 ? string.Empty : $"checks exit {exitCode}", result.Stderr.Trim());
+    }
+
+    [Theory]
+    [InlineData("prepare")]
+    [InlineData("change-state")]
+    [InlineData("cleanup")]
+    public async Task JobScripts_ReceiveTheJobFolderAndMapExitCodes(string script)
+    {
+        SetExitCode(2);
+        ClientScripts scripts = LoadScripts();
+
+        ScriptResult result = script switch
+        {
+            "prepare" => await scripts.PrepareAsync(_jobFolder),
+            "change-state" => await scripts.ChangeStateAsync(_jobFolder),
+            _ => await scripts.CleanupAsync(_jobFolder),
+        };
+
+        Assert.Equal(ScriptOutcome.EnvironmentFailure, result.Outcome);
+        Assert.Equal(script, result.Json!.Value.GetProperty("script").GetString());
+        Assert.Equal(_jobFolder, result.Json.Value.GetProperty("jobFolder").GetString());
+    }
+
+    [Theory]
+    [InlineData(DeliverStep.Sync, "Sync")]
+    [InlineData(DeliverStep.Publish, "Publish")]
+    public async Task DeliverAsync_Step_PassesTheStepName(DeliverStep step, string expected)
+    {
+        ScriptResult result = await LoadScripts().DeliverAsync(_jobFolder, step);
+
+        Assert.Equal(ScriptOutcome.Success, result.Outcome);
+        Assert.Equal(expected, result.Json!.Value.GetProperty("step").GetString());
+    }
+
+    [Fact]
+    public async Task TicketsAsync_NoUrl_ReturnsTheTicketArray()
+    {
+        ScriptResult result = await LoadScripts().TicketsAsync(null);
+
+        JsonElement tickets = result.Json!.Value;
+        Assert.Equal(ScriptOutcome.Success, result.Outcome);
+        Assert.Equal(JsonValueKind.Array, tickets.ValueKind);
+        Assert.Equal("First", tickets[0].GetProperty("title").GetString());
+        Assert.True(tickets[0].GetProperty("blockersDone").GetBoolean());
+    }
+
+    [Fact]
+    public async Task TicketsAsync_Url_ReturnsThatTicket()
+    {
+        ScriptResult result = await LoadScripts().TicketsAsync("https://tracker.test/7");
+
+        Assert.Equal("https://tracker.test/7", result.Json!.Value.GetProperty("url").GetString());
+    }
+
+    [Fact]
+    public async Task TicketsAsync_RefusedUrl_MapsToFailureWithStderr()
+    {
+        ScriptResult result = await LoadScripts().TicketsAsync("refused");
+
+        Assert.Equal(ScriptOutcome.Failure, result.Outcome);
+        Assert.Null(result.Json);
+        Assert.Equal("ticket refused", result.Stderr.Trim());
+    }
+
+    [Fact]
+    public async Task CollectPanelAsync_RunsTheConfiguredScript()
+    {
+        ClientConfig config = ClientConfig.Load(_clientFolder);
+
+        ScriptResult result = await new ClientScripts(config).CollectPanelAsync(config.Panels[0]);
+
+        Assert.Equal(ScriptOutcome.Success, result.Outcome);
+        Assert.Equal(3, result.Json!.Value.GetProperty("items").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(true, "start")]
+    [InlineData(false, "stop")]
+    public async Task RunJobActionAsync_StartOrStop_RunsTheMatchingScript(bool start, string expected)
+    {
+        ClientConfig config = ClientConfig.Load(_clientFolder);
+
+        ScriptResult result = await new ClientScripts(config).RunJobActionAsync(config.JobActions[0], start, _jobFolder);
+
+        Assert.Equal(expected, result.Json!.Value.GetProperty("action").GetString());
+        Assert.Equal(_jobFolder, result.Json.Value.GetProperty("jobFolder").GetString());
+    }
+
+    [Fact]
+    public async Task ChecksAsync_StdoutNotJson_KeepsTextAndReportsParseError()
+    {
+        File.WriteAllText(
+            Path.Combine(_clientFolder, "scripts", "checks.ps1"),
+            "#Requires -Version 7\nparam([string]$JobFolder)\nWrite-Output 'not json'\n");
+
+        ScriptResult result = await LoadScripts().ChecksAsync(_jobFolder);
+
+        Assert.Equal(ScriptOutcome.Success, result.Outcome);
+        Assert.Null(result.Json);
+        Assert.NotNull(result.JsonError);
+        Assert.Equal("not json", result.Stdout.Trim());
+    }
+
+    [Fact]
+    public async Task ChecksAsync_AccentedTextThroughARealScript_ArrivesIntact()
+    {
+        WriteChecksScript("@{ text = 'café' } | ConvertTo-Json -Compress");
+
+        ScriptResult result = await LoadScripts().ChecksAsync(_jobFolder).WaitAsync(TestProcesses.Bound);
+
+        Assert.Null(result.JsonError);
+        Assert.Equal("café", result.Json!.Value.GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task ChecksAsync_ScriptBreaksTheEncodingContract_JsonErrorNamesTheProblem()
+    {
+        // The byte 0xE9 is "é" in a single-byte code page and invalid in UTF-8.
+        WriteChecksScript("$out = [Console]::OpenStandardOutput(); [byte[]] $bytes = 0x22, 0x63, 0x61, 0x66, 0xE9, 0x22; $out.Write($bytes, 0, $bytes.Length); $out.Flush()");
+
+        ScriptResult result = await LoadScripts().ChecksAsync(_jobFolder).WaitAsync(TestProcesses.Bound);
+
+        Assert.Equal(ScriptOutcome.Success, result.Outcome);
+        Assert.Null(result.Json);
+        Assert.Contains("UTF-8", result.JsonError);
+    }
+
+    [Fact]
+    public async Task ChecksAsync_PwshMissing_ReturnsEnvironmentFailure()
+    {
+        ClientScripts scripts = new(ClientConfig.Load(_clientFolder), Path.Combine(_root, "no-such-pwsh.exe"));
+
+        ScriptResult result = await scripts.ChecksAsync(_jobFolder);
+
+        Assert.Equal(ScriptOutcome.EnvironmentFailure, result.Outcome);
+        Assert.Contains("no-such-pwsh", result.Stderr);
+    }
+
+    [Fact]
+    public async Task ChecksAsync_Cancelled_KillsTheScriptAndGrandchildWhoseParentExited()
+    {
+        string scriptPid = Path.Combine(_jobFolder, "script.pid");
+        string grandchildPid = Path.Combine(_jobFolder, "grandchild.pid");
+        WriteChecksScript(
+            WritePidLine("$PID", scriptPid)
+            + StartStubLine(["--spawn-sleeper", grandchildPid])
+            + "$child.WaitForExit()\nStart-Sleep -Seconds 100\n");
+        using CancellationTokenSource cancel = new();
+
+        Task<ScriptResult> run = LoadScripts().ChecksAsync(_jobFolder, cancel.Token);
+        int scriptId = await TestProcesses.WaitForPidAsync(scriptPid);
+        int grandchildId = await TestProcesses.WaitForPidAsync(grandchildPid);
+        Assert.True(TestProcesses.IsAlive(scriptId));
+        Assert.True(TestProcesses.IsAlive(grandchildId));
+
+        await cancel.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run.WaitAsync(TestProcesses.Bound));
+        await TestProcesses.AssertEndsAsync(scriptId);
+        await TestProcesses.AssertEndsAsync(grandchildId);
+    }
+
+    /// <summary>The child of a packaged pwsh leaves the job object, so this and the next test need an unpackaged pwsh on the machine's path.</summary>
+    [Fact]
+    public async Task ChecksAsync_PwshByName_RunsAnUnpackagedCopy()
+    {
+        WriteChecksScript("@{ path = [Environment]::ProcessPath } | ConvertTo-Json -Compress");
+
+        ScriptResult result = await LoadScripts().ChecksAsync(_jobFolder).WaitAsync(TestProcesses.Bound);
+
+        Assert.DoesNotContain("WindowsApps", result.Json!.Value.GetProperty("path").GetString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ChecksAsync_Cancelled_KillsTheChildOfANestedPwsh()
+    {
+        string childPid = Path.Combine(_jobFolder, "child.pid");
+        string inner = Path.Combine(_jobFolder, "inner.ps1");
+        WriteScript(inner, StartStubLine(["--sleep"]) + WritePidLine("$child.Id", childPid) + "Start-Sleep -Seconds 100\n");
+        WriteChecksScript($"& pwsh -NoProfile -File '{inner}' -JobFolder '{_jobFolder}'\n");
+        using CancellationTokenSource cancel = new();
+
+        Task<ScriptResult> run = LoadScripts().ChecksAsync(_jobFolder, cancel.Token);
+        int childId = await TestProcesses.WaitForPidAsync(childPid);
+
+        await cancel.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run.WaitAsync(TestProcesses.Bound));
+        await TestProcesses.AssertEndsAsync(childId);
+    }
+
+    [Fact]
+    public async Task ChecksAsync_DescendantHoldsThePipeAfterExit_ReturnsAndEndsTheDescendant()
+    {
+        string childPid = Path.Combine(_jobFolder, "child.pid");
+        WriteChecksScript(
+            StartStubLine(["--sleep"])
+            + WritePidLine("$child.Id", childPid)
+            + "@{ done = $true } | ConvertTo-Json -Compress\n");
+
+        ScriptResult result = await LoadScripts().ChecksAsync(_jobFolder).WaitAsync(TestProcesses.Bound);
+
+        Assert.Equal(ScriptOutcome.Success, result.Outcome);
+        Assert.True(result.Json!.Value.GetProperty("done").GetBoolean());
+        await TestProcesses.AssertEndsAsync(await TestProcesses.WaitForPidAsync(childPid));
+    }
+
+    [Fact]
+    public async Task RunJobActionAsync_StartLeavesAServerBehind_ReturnsAndTheServerKeepsRunning()
+    {
+        ClientConfig config = ClientConfig.Load(_clientFolder);
+        string serverPid = Path.Combine(_jobFolder, "server.pid");
+        WriteScript(
+            Path.Combine(_clientFolder, "actions", "start.ps1"),
+            StartStubLine(["--sleep"]) + WritePidLine("$child.Id", serverPid) + "@{ started = $true } | ConvertTo-Json -Compress\n");
+
+        ScriptResult result = await new ClientScripts(config).RunJobActionAsync(config.JobActions[0], true, _jobFolder).WaitAsync(TestProcesses.Bound);
+
+        Assert.True(result.Json!.Value.GetProperty("started").GetBoolean());
+        int serverId = await TestProcesses.WaitForPidAsync(serverPid);
+        await Task.Delay(500);
+        Assert.True(TestProcesses.IsAlive(serverId));
+    }
+
+    [Fact]
+    public async Task RunJobActionAsync_Cancelled_KillsGrandchildWhoseParentExited()
+    {
+        ClientConfig config = ClientConfig.Load(_clientFolder);
+        string grandchildPid = Path.Combine(_jobFolder, "server.pid");
+        WriteScript(
+            Path.Combine(_clientFolder, "actions", "start.ps1"),
+            StartStubLine(["--spawn-sleeper", grandchildPid]) + "$child.WaitForExit()\nStart-Sleep -Seconds 100\n");
+        using CancellationTokenSource cancel = new();
+
+        Task<ScriptResult> run = new ClientScripts(config).RunJobActionAsync(config.JobActions[0], true, _jobFolder, cancel.Token);
+        int grandchildId = await TestProcesses.WaitForPidAsync(grandchildPid);
+
+        await cancel.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run.WaitAsync(TestProcesses.Bound));
+        await TestProcesses.AssertEndsAsync(grandchildId);
+    }
+
+    private void WriteChecksScript(string body)
+    {
+        WriteScript(Path.Combine(_clientFolder, "scripts", "checks.ps1"), body);
+    }
+
+    private static void WriteScript(string path, string body)
+    {
+        File.WriteAllText(path, $"#Requires -Version 7\nparam([string]$JobFolder)\n[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n{body}\n", new UTF8Encoding(false));
+    }
+
+    private static string WritePidLine(string value, string pidFile)
+    {
+        return $"Set-Content -LiteralPath '{pidFile}' -Value {value}\n";
+    }
+
+    /// <summary>A script line that starts the stub with handle inheritance, so the child holds the script's pipes.</summary>
+    private static string StartStubLine(string[] arguments)
+    {
+        string added = string.Concat(arguments.Select(argument => $"$start.ArgumentList.Add('{argument}'); "));
+
+        return $"$start = [Diagnostics.ProcessStartInfo]::new('{TestProcesses.StubPath}'); $start.UseShellExecute = $false; {added}$child = [Diagnostics.Process]::Start($start)\n";
+    }
+}

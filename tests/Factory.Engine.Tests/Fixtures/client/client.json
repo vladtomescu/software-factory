@@ -1,0 +1,42 @@
+{
+  "rootFolder": ".",
+  "port": 5100,
+  "concurrency": 1,
+  "rounds": 3,
+  "timeLimits": {
+    "spec-writer": 15,
+    "builder": 30,
+    "verifier": 20,
+    "reviewer-code": 15,
+    "reviewer-security": 15,
+    "summary-writer": 5,
+    "findings-writer": 5
+  },
+  "models": {
+    "spec-writer": "opus",
+    "builder": { "low": "sonnet", "medium": "sonnet", "high": "opus" },
+    "verifier": "sonnet",
+    "reviewer-code": { "low": "sonnet", "medium": "opus", "high": "opus" },
+    "reviewer-security": "opus",
+    "summary-writer": "sonnet",
+    "findings-writer": "sonnet"
+  },
+  "allowLists": {
+    "spec-writer": ["Read", "Write({jobFolder}/spec.md)"],
+    "builder": ["Read", "Write({worktree}/**)", "Edit({worktree}/**)", "Write({jobFolder}/build.md)"],
+    "verifier": ["Read", "Write({jobFolder}/round-*/verify.md)"],
+    "reviewer-code": ["Read", "Write({jobFolder}/round-*/review-code.md)"],
+    "reviewer-security": ["Read", "Write({jobFolder}/round-*/review-security.md)"],
+    "summary-writer": ["Read", "Write({jobFolder}/summary.md)", "Write({jobFolder}/delivery.json)"],
+    "findings-writer": ["Read", "Write(knowledge/**)"]
+  },
+  "protectedPaths": ["secrets/", ".git/"],
+  "repoTargets": { "app": "main" },
+  "displayNames": { "ticket": "ticket", "change": "change" },
+  "panels": [
+    { "name": "brief", "title": "Brief", "collectScript": "panels/collect.ps1", "prompt": "prompts/brief.md", "outputFile": "out/brief.md" }
+  ],
+  "jobActions": [
+    { "surface": "ui", "name": "sandbox", "label": "Open sandbox", "startScript": "actions/start.ps1", "stopScript": "actions/stop.ps1" }
+  ]
+}

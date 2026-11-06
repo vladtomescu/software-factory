@@ -4,3 +4,4 @@ obj/
 *.user
 TestResults/
 jobs/
+!src/Factory.Engine/Jobs/
