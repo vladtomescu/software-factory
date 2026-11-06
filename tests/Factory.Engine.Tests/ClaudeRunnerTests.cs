@@ -142,7 +142,7 @@ public sealed class ClaudeRunnerTests : IDisposable
             "--setting-sources",
             "project",
             "--add-dir=" + _worktree,
-            $"--allowedTools=Read,Write({worktreeSlashes}/**),Edit({worktreeSlashes}/**),Bash(dotnet test:*)",
+            $"--allowedTools=Read,Edit({worktreeSlashes}/**),Bash(dotnet test:*)",
         ];
         Assert.Equal(expected, arguments);
     }
@@ -249,7 +249,16 @@ public sealed class ClaudeRunnerTests : IDisposable
     {
         await CreateRunner().RunAsync(CreateRequest(["Write({jobFolder}/spec.md)"]));
 
-        Assert.Equal($"--allowedTools=Write({_jobFolder.Replace('\\', '/')}/spec.md)", ReadArguments(ReadCapture())[^1]);
+        Assert.Equal($"--allowedTools=Edit({_jobFolder.Replace('\\', '/')}/spec.md)", ReadArguments(ReadCapture())[^1]);
+    }
+
+    [Fact]
+    public async Task RunAsync_PathWriteRules_ReachClaudeAsEditRules()
+    {
+        await CreateRunner().RunAsync(CreateRequest(["Read", "Write({jobFolder}/round-*/verify.md)", "Write(knowledge/**)", "Bash(dotnet test:*)"]));
+
+        string jobFolder = _jobFolder.Replace('\\', '/');
+        Assert.Equal($"--allowedTools=Read,Edit({jobFolder}/round-*/verify.md),Edit(knowledge/**),Bash(dotnet test:*)", ReadArguments(ReadCapture())[^1]);
     }
 
     [Fact]

@@ -36,7 +36,8 @@
     "verifier": [
       "Read",
       "Write({jobFolder}/round-*/verify.md)",
-      "Bash({worktree}/tests/check.sh)"
+      "Bash({worktree}/tests/check.sh)",
+      "Bash(git -C {worktree} status --porcelain)"
     ],
     "reviewer-code": [
       "Read",

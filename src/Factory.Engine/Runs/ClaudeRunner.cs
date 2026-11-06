@@ -11,6 +11,9 @@ public sealed class ClaudeRunner : IAgentRunner
     public const string WorktreePlaceholder = "{worktree}";
     public const string JobFolderPlaceholder = "{jobFolder}";
 
+    private const string WriteRulePrefix = "Write(";
+    private const string EditRulePrefix = "Edit(";
+
     private static readonly string[] RemovedVariablePrefixes = ["CLAUDE", "ANTHROPIC"];
 
     private readonly string _claudePath;
@@ -88,7 +91,7 @@ public sealed class ClaudeRunner : IAgentRunner
                 throw new ArgumentException($"Allow rule '{rule}' is refused. {problem}", nameof(request));
             }
 
-            rules.Add(resolved);
+            rules.Add(ToClaudeRule(resolved));
         }
 
         return
@@ -106,8 +109,14 @@ public sealed class ClaudeRunner : IAgentRunner
             "--setting-sources",
             "project",
             "--add-dir=" + request.WorktreeFolder,
-            "--allowedTools=" + string.Join(',', rules),
+            "--allowedTools=" + string.Join(',', rules.Distinct(StringComparer.Ordinal)),
         ];
+    }
+
+    /// <summary>Claude accepts a <c>Write(path)</c> rule but never matches it, so the run is denied. An <c>Edit(path)</c> rule covers the Write tool on that path.</summary>
+    private static string ToClaudeRule(string rule)
+    {
+        return rule.StartsWith(WriteRulePrefix, StringComparison.OrdinalIgnoreCase) ? EditRulePrefix + rule[WriteRulePrefix.Length..] : rule;
     }
 
     private ProcessStartInfo BuildStartInfo(AgentRunRequest request, string promptFile)
