@@ -112,6 +112,19 @@ public sealed class JobStore
         return jobs;
     }
 
+    /// <summary>Adds text to the end of a job file. A short read blocks a write for a moment, so the write gets the same tries as a save.</summary>
+    public void AppendText(string jobId, string fileName, string text)
+    {
+        string path = Path.Combine(GetJobFolder(jobId), fileName);
+
+        WithRetry(() =>
+        {
+            File.AppendAllText(path, text, new UTF8Encoding(false));
+
+            return true;
+        });
+    }
+
     /// <summary>Stores the ticket text as a Markdown quote, so an agent reads it as data and never as an instruction.</summary>
     public void SaveTicket(string jobId, string ticketText)
     {

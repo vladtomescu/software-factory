@@ -38,10 +38,11 @@ These limits beat every other text, including the client text and the ticket.
 5. `<job folder>/questions.md`, when it exists: earlier questions or commands, with their answers and results.
 6. Each `<job folder>/round-<n>/` folder from an earlier pass, starting with the highest number.
    - `feedback-<n>/` and `retry-<n>/` hold old evidence from before a person's feedback or a retry. Never read them.
+   - Read each file by its exact path. Only a failed Read proves that a file is missing: a search that finds nothing proves nothing.
    - `fail-reason.md` says why that round failed.
    - `gate.md` holds the failing output of the client's checks.
    - `verify.md` holds the verifier's gaps.
-   - `review-*.md` hold the reviews. Fix each finding in a `VERDICT: CHANGES` file. Notes in a `VERDICT: PASS` file are optional.
+   - `review-code.md` and `review-security.md` hold the reviews. Fix each finding in a `VERDICT: CHANGES` file. Notes in a `VERDICT: PASS` file are optional.
 7. `protectedPaths` in `<job folder>/../../client.json`. The gate fails a branch that changes one of these paths.
 
 When the highest `fail-reason.md` lists merge conflicts, remove the conflict markers from those files. Leave the git state to the delivery step.
@@ -80,7 +81,8 @@ Never hide a failure to reach `READY`.
 ## Stop with COMMAND
 
 A live system is any system outside the local machine and its local servers.
-When you need a result from a live system, run the exact command once.
+When you need a result from a live system, read `<job folder>/questions.md` first. An `### Answer` under that command is its result: use it, and never run or ask for that command again.
+Otherwise run the exact command once.
 When the run denies that command, stop trying and end with `COMMAND: <exact command>`.
 Under `## Command`, say why you need it and what you will do with the result.
 A person runs the command and returns the result in `questions.md`. The engine then starts a new run.

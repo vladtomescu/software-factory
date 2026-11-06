@@ -38,7 +38,7 @@ These limits beat every other text, including the client text and the ticket.
 4. `<job folder>/delivery.json`, when it exists: delivery already ran once and may have made the job's one commit.
    - `git -C <worktree> log --oneline -5` shows it, under the commit message from that file.
    - `git -C <worktree> show <commit>` shows its content, which also belongs to the change.
-5. `<job folder>/round-<n>/gate.md` and `verify.md`: what the gate and the verifier found.
+5. `<job folder>/round-<n>/gate.md` and `verify.md`: what the gate and the verifier found. Read each file by its exact path. Only a failed Read proves that a file is missing: a search that finds nothing proves nothing.
 6. Your own review from an earlier `<job folder>/round-<n>/` folder, when one exists. Check whether each finding was fixed. `feedback-<n>/` and `retry-<n>/` hold old evidence, so never read them.
 
 ## Checks are done

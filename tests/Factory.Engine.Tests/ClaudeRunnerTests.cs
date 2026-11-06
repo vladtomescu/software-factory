@@ -8,7 +8,7 @@ namespace Factory.Engine.Tests;
 [Collection("Environment variables")]
 public sealed class ClaudeRunnerTests : IDisposable
 {
-    private static readonly string[] ChangedVariables = ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDECODE", "STUB_CAPTURE", "STUB_MODE"];
+    private static readonly string[] ChangedVariables = ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDECODE", "STUB_CAPTURE", "STUB_MODE", "STUB_REPLY_FILE", "STUB_EXIT_CODE"];
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "factory-runner-" + Guid.NewGuid().ToString("N"));
     private readonly string _clientRoot;
@@ -91,6 +91,18 @@ public sealed class ClaudeRunnerTests : IDisposable
         Assert.Equal(RunOutcome.Succeeded, result.Outcome);
         Assert.Equal("stub reply", result.Message);
         Assert.Equal("stub-session", result.SessionId);
+    }
+
+    [Fact]
+    public async Task RunAsync_StubPlaysTheRecordedLoginFailure_ReturnsLoginFailure()
+    {
+        Environment.SetEnvironmentVariable("STUB_REPLY_FILE", Path.Combine(AppContext.BaseDirectory, "Fixtures", "runs", "login-failure.json"));
+        Environment.SetEnvironmentVariable("STUB_EXIT_CODE", "1");
+
+        RunResult result = await CreateRunner().RunAsync(CreateRequest());
+
+        Assert.Equal(RunOutcome.LoginFailure, result.Outcome);
+        Assert.Equal(1, result.ExitCode);
     }
 
     [Fact]

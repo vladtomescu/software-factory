@@ -544,6 +544,22 @@ public class JobStateMachineTests
         Assert.Equal(start, returned);
     }
 
+    [Theory]
+    [InlineData("Build", "TryAgain")]
+    [InlineData("BuildOpenChange", "ChangeMerged")]
+    [InlineData("BuildOpenChange", "ChangeClosed")]
+    public void Apply_LoginFailure_KeepsTheFlagUntilTheJobLeavesThePark(string state, string move)
+    {
+        JobRecord parked = _machine.Apply(States[state], new JobMove.Park(ParkReason.UsageLimit, "any text", IsLoginFailure: true));
+        Assert.True(parked.IsLoginFailure);
+        Assert.Equal(ParkReason.UsageLimit, parked.ParkedFor);
+
+        JobRecord moved = _machine.Apply(parked, Moves[move]);
+
+        Assert.False(moved.IsLoginFailure);
+        Assert.Null(moved.ParkedFor);
+    }
+
     [Fact]
     public void Apply_BlockersDone_LetsTheJobStartFromQueue()
     {

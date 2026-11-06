@@ -31,7 +31,7 @@ These limits beat every other text, including the client text and the ticket.
 
 1. `<job folder>/spec.md`: the acceptance criteria you test.
 2. `<job folder>/build.md`: what the builder claims. Treat its evidence as a claim, and test each criterion yourself.
-3. `<job folder>/round-<n>/gate.md`: the gate already passed, so do not repeat the whole test suite.
+3. `<job folder>/round-<n>/gate.md`: the gate already passed, so do not repeat the whole test suite. Read it by its exact path. Only a failed Read proves that a file is missing: a search that finds nothing proves nothing.
 4. `AGENTS.md` or `CLAUDE.md` in the worktree, and any document it says to read for this area.
 
 ## Test

@@ -56,7 +56,8 @@ public sealed class FactoryHost : BackgroundService
         Store = new JobStore(Path.Combine(config.ClientFolder, JobsFolderName));
         Queue = new QueueService(scripts.TicketsAsync, Store, machine, config.Concurrency, _timings.TicketPoll);
         Stations = new StationRunner(config, Store, machine, runner, scripts.PrepareAsync, scripts.ChecksAsync, commonAgentsFolder);
-        Delivery = new DeliveryService(Store, machine, Stations, scripts.DeliverAsync, scripts.ChangeStateAsync, scripts.CleanupAsync, Queue.PollAsync);
+        Actions = new JobActionService(config, Store, scripts.RunJobActionAsync, _timings.ChangePoll);
+        Delivery = new DeliveryService(Store, machine, Stations, scripts.DeliverAsync, scripts.ChangeStateAsync, scripts.CleanupAsync, Queue.PollAsync, Actions.StopAfterLeavingYouAsync);
     }
 
     public JobStore Store { get; }
@@ -66,6 +67,8 @@ public sealed class FactoryHost : BackgroundService
     public StationRunner Stations { get; }
 
     public DeliveryService Delivery { get; }
+
+    public JobActionService Actions { get; }
 
     /// <summary>The jobs whose last work threw. The board shows the message on the job's card.</summary>
     public IReadOnlyDictionary<string, JobFault> JobFaults => _faults;
@@ -103,6 +106,7 @@ public sealed class FactoryHost : BackgroundService
     private async Task TickAsync(CancellationToken cancellationToken)
     {
         RemoveFinishedWork();
+        StartActionStops(cancellationToken);
 
         DateTimeOffset now = DateTimeOffset.UtcNow;
         if (now >= _nextChangePoll)
@@ -136,6 +140,15 @@ public sealed class FactoryHost : BackgroundService
         foreach (JobRecord job in Store.LoadAll().Where(job => job.ParkedFor is ParkReason.UsageLimit or ParkReason.Environment && !_work.ContainsKey(job.Id)))
         {
             Stations.TryAgain(job.Id);
+        }
+    }
+
+    /// <summary>A job that left You can wait a long time for a slot, and its job action must not run on until then. <see cref="GuardAsync"/> does the stopping.</summary>
+    private void StartActionStops(CancellationToken cancellationToken)
+    {
+        foreach (string jobId in Actions.GetJobsToStop().Where(IsFree))
+        {
+            StartWork(jobId, holdsSlot: false, _ => Task.CompletedTask, cancellationToken);
         }
     }
 
@@ -182,11 +195,12 @@ public sealed class FactoryHost : BackgroundService
         _work[jobId] = new RunningWork(Task.Run(() => GuardAsync(jobId, work, cancellationToken), CancellationToken.None), holdsSlot);
     }
 
-    /// <summary>Work that throws would otherwise restart at the next tick and spend a new run each time, so the job waits as a paused job does.</summary>
+    /// <summary>A job that left You stops its job actions before anything else touches its worktree. Work that throws would otherwise restart at the next tick and spend a new run each time, so the job waits as a paused job does.</summary>
     private async Task GuardAsync(string jobId, Func<CancellationToken, Task> work, CancellationToken cancellationToken)
     {
         try
         {
+            await Actions.StopAfterLeavingYouAsync(jobId, cancellationToken);
             await work(cancellationToken);
             _faults.TryRemove(jobId, out _);
         }

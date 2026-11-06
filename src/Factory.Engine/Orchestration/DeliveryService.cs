@@ -41,6 +41,7 @@ public sealed class DeliveryService
     private readonly Func<string, CancellationToken, Task<ScriptResult>> _changeState;
     private readonly Func<string, CancellationToken, Task<ScriptResult>> _cleanup;
     private readonly Func<CancellationToken, Task<bool>> _releaseBlockedJobs;
+    private readonly Func<string, CancellationToken, Task> _stopJobActions;
     private readonly Lock _moveLock = new();
     private readonly SemaphoreSlim _pollGate = new(1, 1);
     private readonly ConcurrentDictionary<string, byte> _busyJobs = new();
@@ -54,6 +55,7 @@ public sealed class DeliveryService
     /// <param name="changeState">Calls the client's change-state script. Pass <c>ClientScripts.ChangeStateAsync</c>.</param>
     /// <param name="cleanup">Calls the client's cleanup script. Pass <c>ClientScripts.CleanupAsync</c>.</param>
     /// <param name="releaseBlockedJobs">Asks the tickets again, so a job that waited on the merged ticket starts now. Pass <c>QueueService.PollAsync</c>.</param>
+    /// <param name="stopJobActions">Stops the client job actions of a job that left You. Pass <c>JobActionService.StopAfterLeavingYouAsync</c>.</param>
     public DeliveryService(
         JobStore store,
         JobStateMachine machine,
@@ -61,7 +63,8 @@ public sealed class DeliveryService
         Func<string, DeliverStep, CancellationToken, Task<ScriptResult>> deliver,
         Func<string, CancellationToken, Task<ScriptResult>> changeState,
         Func<string, CancellationToken, Task<ScriptResult>> cleanup,
-        Func<CancellationToken, Task<bool>> releaseBlockedJobs)
+        Func<CancellationToken, Task<bool>> releaseBlockedJobs,
+        Func<string, CancellationToken, Task> stopJobActions)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(machine);
@@ -70,6 +73,7 @@ public sealed class DeliveryService
         ArgumentNullException.ThrowIfNull(changeState);
         ArgumentNullException.ThrowIfNull(cleanup);
         ArgumentNullException.ThrowIfNull(releaseBlockedJobs);
+        ArgumentNullException.ThrowIfNull(stopJobActions);
         _store = store;
         _machine = machine;
         _station = station;
@@ -77,6 +81,7 @@ public sealed class DeliveryService
         _changeState = changeState;
         _cleanup = cleanup;
         _releaseBlockedJobs = releaseBlockedJobs;
+        _stopJobActions = stopJobActions;
     }
 
     /// <summary>What the last poll could not do per job: a change state it could not read, a findings run that waits for a usage limit, a cleanup that failed. The engine keeps trying, and the board shows the text on the job's card.</summary>
@@ -397,9 +402,10 @@ public sealed class DeliveryService
         return Move(job.Id, new JobMove.ChangeOpened(url, nextStep));
     }
 
-    /// <summary>Runs what a merged or rejected job still owes. A finished step never repeats. Only a merged job gets a findings run, and only its end frees the jobs that wait on it.</summary>
+    /// <summary>Runs what a merged or rejected job still owes. A finished step never repeats. Only a merged job gets a findings run, and only its end frees the jobs that wait on it. A job action stops first, because the cleanup removes the worktree it runs on.</summary>
     private async Task RunWrapUpAsync(JobRecord job, CancellationToken cancellationToken)
     {
+        await _stopJobActions(job.Id, cancellationToken);
         if (File.Exists(MarkerPath(job.Id, CleanupFileName)))
         {
             return;
@@ -510,7 +516,7 @@ public sealed class DeliveryService
         string archive = Path.Combine(jobFolder, RetryFolderPrefix + (attempts.Length + 1));
         Directory.CreateDirectory(archive);
 
-        foreach (string file in Directory.GetFiles(jobFolder).Where(file => !FilesKeptOnRetry.Contains(Path.GetFileName(file), StringComparer.OrdinalIgnoreCase)))
+        foreach (string file in Directory.GetFiles(jobFolder).Where(file => !FilesKeptOnRetry.Contains(Path.GetFileName(file), StringComparer.OrdinalIgnoreCase) && !JobActionService.IsMarkerFile(Path.GetFileName(file))))
         {
             File.Move(file, Path.Combine(archive, Path.GetFileName(file)));
         }

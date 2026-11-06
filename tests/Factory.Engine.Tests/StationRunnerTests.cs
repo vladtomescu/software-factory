@@ -818,6 +818,7 @@ public sealed class StationRunnerTests : IDisposable
         Assert.Contains(outcome == RunOutcome.LoginFailure ? "login" : "limit", parked.Reason);
         Assert.Equal(_runner.Calls[^1].JobAtStart.Station, parked.Station);
         Assert.Equal(outcome, ReadRunLog()[^1].Outcome);
+        Assert.Equal(outcome == RunOutcome.LoginFailure, parked.IsLoginFailure);
 
         await Drive(station);
         Assert.Equal(ParkReason.UsageLimit, Saved.ParkedFor);
@@ -827,6 +828,52 @@ public sealed class StationRunnerTests : IDisposable
 
         Assert.Equal(Station.You, job.Station);
         Assert.Equal(1, job.Round);
+        Assert.False(job.IsLoginFailure);
+    }
+
+    [Fact]
+    public async Task RunAsync_ReaderHoldsTheRunLogWhenARunEnds_KeepsTheRecord()
+    {
+        string runLog = Path.Combine(JobFolder, StationRunner.RunsFileName);
+        File.WriteAllText(runLog, string.Empty);
+        _runner.Next(SpecWriter, (runner, request) =>
+        {
+            runner.Write(request, "spec.md", ReadySpec);
+            HoldForAMoment(runLog);
+
+            return Task.FromResult(FakeRunner.Ok());
+        });
+
+        JobRecord job = await Drive(NewStation());
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal(SpecWriter, ReadRunLog()[0].Agent);
+    }
+
+    [Fact]
+    public async Task RunAsync_ReaderHoldsTheQuestionsWhenAJobParks_KeepsTheQuestion()
+    {
+        string questions = Path.Combine(JobFolder, StationRunner.QuestionsFileName);
+        File.WriteAllText(questions, string.Empty);
+        _runner.Next(SpecWriter, (runner, request) =>
+        {
+            runner.Write(request, "spec.md", "# Title\n\n## Questions\nWhich name?\n\nQUESTION\n");
+            HoldForAMoment(questions);
+
+            return Task.FromResult(FakeRunner.Ok());
+        });
+
+        JobRecord job = await Drive(NewStation());
+
+        Assert.Equal(ParkReason.Question, job.ParkedFor);
+        Assert.Contains("Which name?", File.ReadAllText(questions));
+    }
+
+    /// <summary>Opens the file as the board does, and closes it a moment later, within the store's tries.</summary>
+    private static void HoldForAMoment(string path)
+    {
+        FileStream reader = JobStore.OpenForRead(path);
+        _ = Task.Delay(TimeSpan.FromMilliseconds(150)).ContinueWith(_ => reader.Dispose(), TaskScheduler.Default);
     }
 
     [Fact]

@@ -1,0 +1,682 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#17302b">
+<title>Factory board</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    color-scheme: light;
+    --enamel: #dce3dd;
+    --plate: #f6f8f5;
+    --ink: #17302b;
+    --ink-soft: #4a5e58;
+    --steel: #8fa198;
+    --safety: #f5c400;
+    --safety-pale: #fff3bd;
+    --signal: #a8231b;
+    --lamp: #16784a;
+    --type: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Arial Narrow", Arial, sans-serif;
+    --type-narrow: "Bahnschrift Condensed", Bahnschrift, "DIN Condensed", "Roboto Condensed", "Arial Narrow", Arial, sans-serif;
+    --type-command: "Cascadia Mono", Consolas, Menlo, monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--enamel);
+    color: var(--ink);
+    font: 15px/1.35 var(--type);
+  }
+
+  a { color: inherit; }
+
+  :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+
+  h1, h2, p, dl, dd { margin: 0; }
+
+  .masthead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 10px 36px;
+    padding: 14px 20px 12px;
+  }
+
+  .masthead h1 {
+    font: 600 30px/1 var(--type-narrow);
+  }
+
+  .gauges { display: flex; flex-wrap: wrap; gap: 6px 28px; }
+
+  .gauge { display: flex; align-items: baseline; gap: 8px; }
+
+  .gauge dt { color: var(--ink-soft); }
+
+  .gauge dd {
+    font: 600 26px/1 var(--type-narrow);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .start-form {
+    display: flex;
+    flex: 1 1 340px;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px 8px;
+  }
+
+  .start-form input {
+    flex: 1 1 200px;
+    max-width: 460px;
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--ink);
+    border-radius: 2px;
+    background: var(--plate);
+    color: var(--ink);
+    font: inherit;
+  }
+
+  .start-error {
+    flex-basis: 100%;
+    color: var(--signal);
+    text-align: right;
+  }
+
+  .button {
+    padding: 6px 16px;
+    border: 1px solid var(--ink);
+    border-radius: 2px;
+    background: var(--ink);
+    color: var(--plate);
+    font: 600 15px/1.35 var(--type);
+    cursor: pointer;
+  }
+
+  .button:hover { background: var(--ink-soft); }
+
+  .button:disabled { background: var(--steel); border-color: var(--steel); cursor: default; }
+
+  .banner {
+    padding: 9px 20px;
+    background: var(--signal);
+    color: #fff;
+    font-weight: 600;
+  }
+
+  .banner + .banner { border-top: 1px solid #fff; }
+
+  .banner-detail {
+    max-width: 90ch;
+    font-weight: 400;
+    overflow-wrap: anywhere;
+  }
+
+  .line {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1.7fr) repeat(2, minmax(0, 1fr));
+    min-height: 46vh;
+    border-top: 1px solid var(--steel);
+    border-bottom: 1px solid var(--steel);
+  }
+
+  .station { min-width: 0; padding-bottom: 12px; }
+
+  .station + .station { border-left: 1px solid var(--steel); }
+
+  .station-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    padding: 18px 10px 6px;
+    border-bottom: 4px solid var(--ink);
+    font: 600 20px/1.1 var(--type-narrow);
+  }
+
+  .station-count {
+    font-size: 16px;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .station-you {
+    position: relative;
+    background: var(--safety-pale);
+    border-left-color: var(--ink);
+    border-right: 1px solid var(--ink);
+  }
+
+  .station-you + .station { border-left: 0; }
+
+  /* The floor marking where the line stops and a person takes over. */
+  .station-you::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 10px;
+    background: repeating-linear-gradient(-45deg, var(--ink) 0 9px, var(--safety) 9px 18px);
+  }
+
+  .station-you .station-head { font-size: 24px; }
+
+  .station-you.has-jobs .station-head { background: var(--safety); }
+
+  .cards { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+
+  .empty-note { padding: 2px 2px 0; color: var(--ink-soft); }
+
+  .lane { padding: 14px 20px 18px; }
+
+  .lane + .lane { border-top: 1px solid var(--steel); }
+
+  .lane-head {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    margin-bottom: 8px;
+    font: 600 20px/1.1 var(--type-narrow);
+  }
+
+  .lane-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+    gap: 10px;
+    align-items: start;
+  }
+
+  .card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 8px 9px;
+    border: 1px solid var(--steel);
+    border-radius: 2px;
+    background: var(--plate);
+    font-size: 14px;
+  }
+
+  .card:hover { border-color: var(--ink); }
+
+  .card .button { align-self: flex-start; }
+
+  /* A parked job stands in a bay marked on the floor. */
+  .card-parked { border: 2px dashed var(--ink); }
+
+  .card-rejected { opacity: .78; }
+
+  .card-title {
+    font-weight: 600;
+    font-size: 15px;
+    line-height: 1.25;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+
+  a.card-title:hover { text-decoration: underline; }
+
+  /* The whole card opens the job. Anything else that takes a click sits above this layer. */
+  a.card-title::after { content: ""; position: absolute; inset: 0; }
+
+  .card-above { position: relative; z-index: 1; }
+
+  .card-ticket, .card-facts { color: var(--ink-soft); overflow-wrap: anywhere; }
+
+  .card-facts { display: flex; flex-wrap: wrap; gap: 0 12px; }
+
+  .card-kind { font-weight: 600; }
+
+  .card-note {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+
+  .card-alert { color: var(--signal); font-weight: 600; overflow-wrap: anywhere; }
+
+  .card-waits {
+    align-self: flex-start;
+    padding: 1px 6px;
+    background: var(--safety);
+    font-weight: 600;
+  }
+
+  .card-command {
+    display: block;
+    padding: 5px 7px;
+    background: var(--ink);
+    color: var(--plate);
+    font: 13px/1.35 var(--type-command);
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+
+  .progress {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: 2px;
+    height: 6px;
+  }
+
+  .progress-step { background: var(--enamel); }
+
+  .progress-step.passed { background: var(--ink); }
+
+  .progress-step.current { background: var(--ink); }
+
+  .at-work .progress-step.current { background: var(--lamp); animation: lamp 1.6s ease-in-out infinite; }
+
+  .card-parked .progress-step.current { background: var(--steel); }
+
+  @keyframes lamp { 50% { opacity: .35; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    .at-work .progress-step.current { animation: none; }
+  }
+
+  /* On a narrow screen the line stacks, and what waits on the reader comes first. */
+  @media (max-width: 900px) {
+    .line { display: flex; flex-direction: column; min-height: 0; }
+    .station + .station { border-left: 0; }
+    .station-you { order: -1; border-right: 0; }
+    .station { padding-bottom: 0; }
+    .cards:empty { display: none; }
+    .start-form { justify-content: flex-start; }
+    .start-form input { max-width: none; }
+    .start-error { text-align: left; }
+  }
+</style>
+</head>
+<body>
+<header class="masthead">
+  <h1>Factory board</h1>
+  <dl class="gauges">
+    <div class="gauge" title="Jobs with an agent on them at this moment">
+      <dt>Agents at work</dt>
+      <dd id="agents-at-work">0</dd>
+    </div>
+    <div class="gauge" title="Agent runs per job, over every job on this board">
+      <dt>Touches per job</dt>
+      <dd id="touches-per-job">0</dd>
+    </div>
+    <div class="gauge" title="Jobs that wait for your answer or the result of a command before they reach You">
+      <dt>Questions before You</dt>
+      <dd id="questions-before-you">0</dd>
+    </div>
+  </dl>
+  <form id="start-form" class="start-form">
+    <label id="start-label" for="start-address">Address</label>
+    <input id="start-address" type="text" autocomplete="off" spellcheck="false">
+    <button id="start-button" class="button" type="submit">Start</button>
+    <p id="start-error" class="start-error" role="alert" hidden></p>
+  </form>
+</header>
+<div id="banners" aria-live="polite"></div>
+<main>
+  <div id="line" class="line"></div>
+  <section class="lane" aria-labelledby="parked-head">
+    <h2 id="parked-head" class="lane-head">Parked <span id="parked-count" class="station-count"></span></h2>
+    <div id="parked-cards" class="lane-cards"></div>
+  </section>
+  <section id="rejected-lane" class="lane" aria-labelledby="rejected-head" hidden>
+    <h2 id="rejected-head" class="lane-head">Rejected <span id="rejected-count" class="station-count"></span></h2>
+    <div id="rejected-cards" class="lane-cards"></div>
+  </section>
+</main>
+<script>
+'use strict';
+
+const BOARD_TITLE = 'Factory board';
+const POLL_MILLISECONDS = 3000;
+const STATIONS = ['Queue', 'Spec', 'Build', 'Verify', 'Review', 'You', 'Deliver', 'Merged'];
+const AGENT_STATIONS = ['Spec', 'Build', 'Verify', 'Review'];
+const FINDINGS_PAUSE_PREFIX = 'The findings run waits for a usage limit or a login';
+
+let boardState = null;
+let lastStateText = null;
+let engineUnreachable = false;
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function capitalize(text) {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function isWebAddress(text) {
+  try {
+    return ['http:', 'https:'].includes(new URL(text).protocol);
+  } catch {
+    return false;
+  }
+}
+
+/** The engine writes its own messages in the engine's words, so the board swaps them for the client's. The tickets script keeps that name in every client, so the board calls it the list script. Agent text and commands stay as they are. */
+function clientWords(text) {
+  const names = boardState?.displayNames;
+  if (!names || !text) return text;
+  return text
+    .replace(/\b(the)\s+tickets\s+script\b/gi, (_, article) => `${article} list script`)
+    .replace(/\b(the|that|no)\s+(ticket|change)\b(?!-)/gi, (_, article, word) => `${article} ${names[word.toLowerCase()]}`);
+}
+
+async function post(path, body) {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const reply = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(clientWords(reply?.error ?? `The engine answered with status ${response.status}.`));
+  return reply;
+}
+
+function isParkedOnLine(job) {
+  return Boolean(job.parkedFor) && !job.isRejected;
+}
+
+function isAtWork(job) {
+  return !job.parkedFor && !job.isRejected && !job.fault && AGENT_STATIONS.includes(job.station);
+}
+
+function waitsForAnswer(job) {
+  return !job.isRejected && (job.parkedFor === 'Question' || job.parkedFor === 'Command');
+}
+
+function waitsForMerge(job) {
+  return !job.isRejected && !job.parkedFor && job.station === 'Deliver' && Boolean(job.changeUrl) && !job.isDeliveryPending;
+}
+
+function waitsForLogin(job) {
+  return !job.isRejected && job.isLoginFailure;
+}
+
+function waitsOnReader(job) {
+  return waitsForAnswer(job) || waitsForLogin(job) || waitsForMerge(job) || (!job.isRejected && !job.parkedFor && job.station === 'You');
+}
+
+function progressBar(job) {
+  const index = STATIONS.indexOf(job.station);
+  const bar = element('div', 'progress');
+  bar.setAttribute('role', 'progressbar');
+  bar.setAttribute('aria-valuemin', '1');
+  bar.setAttribute('aria-valuemax', String(STATIONS.length));
+  bar.setAttribute('aria-valuenow', String(index + 1));
+  bar.setAttribute('aria-label', `At ${job.station}, station ${index + 1} of ${STATIONS.length}`);
+  STATIONS.forEach((_, step) => {
+    bar.append(element('span', `progress-step${step < index ? ' passed' : ''}${step === index ? ' current' : ''}`));
+  });
+  return bar;
+}
+
+function jobCardBase(job, className) {
+  const card = element('article', className);
+  const title = element('a', 'card-title', job.title);
+  title.href = `#job/${encodeURIComponent(job.id)}`;
+  title.dataset.key = `job:${job.id}`;
+  card.append(title, element('p', 'card-ticket', `${capitalize(boardState.displayNames.ticket)} ${job.ticketId}`), progressBar(job));
+  return card;
+}
+
+function jobFacts(job) {
+  const facts = element('p', 'card-facts');
+  if (job.round > 0) facts.append(element('span', '', `Round ${job.round} of ${boardState.rounds}`));
+  facts.append(element('span', '', `Touches ${job.runCount}`));
+  return facts;
+}
+
+function jobAlerts(job) {
+  return [job.problem, job.fault].filter(Boolean).map(text => element('p', 'card-alert', clientWords(text)));
+}
+
+function changeLink(job) {
+  const label = `Open ${boardState.displayNames.change}`;
+  if (!isWebAddress(job.changeUrl)) return element('p', 'card-note card-above', job.changeUrl);
+  const link = element('a', 'card-above', label);
+  link.href = job.changeUrl;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
+}
+
+function stationCard(job) {
+  const card = jobCardBase(job, `card${isAtWork(job) ? ' at-work' : ''}`);
+  if (waitsForMerge(job)) card.append(element('p', 'card-waits', 'Waits for your merge'));
+  if (job.isDeliveryPending) card.append(element('p', 'card-kind', 'Delivering'));
+  if (job.targetMoved) card.append(element('p', 'card-alert', 'Target branch moved'));
+  if (job.reason) card.append(element('p', 'card-note', clientWords(job.reason)));
+  if (job.changeUrl) card.append(changeLink(job));
+  card.append(...jobAlerts(job), jobFacts(job));
+  return card;
+}
+
+function parkedKind(job) {
+  switch (job.parkedFor) {
+    case 'Blocker': return 'Waits on a blocker';
+    case 'Question': return 'Waits for your answer';
+    case 'Command': return 'Waits for you to run this command';
+    case 'Environment': return 'Waits for the environment';
+    default: return job.isLoginFailure ? 'Waits for a login' : 'Waits for a usage limit';
+  }
+}
+
+function parkedCard(job) {
+  const card = jobCardBase(job, 'card card-parked');
+  card.append(element('p', waitsForAnswer(job) ? 'card-waits' : 'card-kind', parkedKind(job)));
+  if (job.parkedFor === 'Command') {
+    card.append(element('code', 'card-command card-above', job.reason));
+  } else if (job.parkedFor === 'Question') {
+    card.append(element('p', 'card-note', job.reason));
+  } else if (job.reason) {
+    card.append(element('p', 'card-note', clientWords(job.reason)));
+  }
+  const facts = jobFacts(job);
+  facts.prepend(element('span', '', `Stopped at ${job.station}`));
+  card.append(...jobAlerts(job), facts);
+  return card;
+}
+
+function rejectedCard(job) {
+  const card = jobCardBase(job, 'card card-rejected');
+  const retry = element('button', 'button card-above', 'Retry');
+  retry.type = 'button';
+  retry.dataset.key = `retry:${job.id}`;
+  retry.addEventListener('click', () => act(retry, () => post(`/api/jobs/${encodeURIComponent(job.id)}/retry`)));
+  card.append(...jobAlerts(job), jobFacts(job), retry);
+  return card;
+}
+
+function pendingCard(ticket) {
+  const card = element('article', 'card');
+  const start = element('button', 'button', 'Start');
+  start.type = 'button';
+  start.dataset.key = `start:${ticket.id}`;
+  start.addEventListener('click', () => act(start, () => post('/api/tickets/start', { url: ticket.url })));
+  card.append(
+    element('p', 'card-title', ticket.title),
+    element('p', 'card-ticket', `${capitalize(boardState.displayNames.ticket)} ${ticket.id}`),
+    element('p', 'card-kind', 'Waits for Start'),
+    start);
+  return card;
+}
+
+async function act(button, action) {
+  showStartError(null);
+  button.disabled = true;
+  try {
+    await action();
+    await refresh();
+  } catch (error) {
+    showStartError(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function showStartError(text) {
+  const line = document.getElementById('start-error');
+  line.hidden = !text;
+  line.textContent = text ?? '';
+}
+
+function banner(title, detail) {
+  const node = element('div', 'banner', title);
+  if (detail) node.append(element('p', 'banner-detail', clientWords(detail)));
+  return node;
+}
+
+function jobCount(count) {
+  return count === 1 ? '1 job waits' : `${count} jobs wait`;
+}
+
+function pauseBanners(jobs) {
+  const paused = jobs.filter(job => job.parkedFor === 'UsageLimit');
+  const logins = paused.filter(job => job.isLoginFailure);
+  const limits = paused.filter(job => !job.isLoginFailure);
+  const findings = jobs.filter(job => job.problem?.startsWith(FINDINGS_PAUSE_PREFIX));
+  const nodes = [];
+  if (logins.length > 0) {
+    nodes.push(banner(`The login expired. ${jobCount(logins.length)}. Sign in again, and the engine tries again by itself.`, logins[0].reason));
+  }
+  if (limits.length > 0) {
+    nodes.push(banner(`A usage limit is reached. ${jobCount(limits.length)}, and the engine tries again by itself.`, limits[0].reason));
+  }
+  if (findings.length > 0) {
+    nodes.push(banner(`A usage limit or an expired login stops the findings run. ${jobCount(findings.length)}, and the engine tries again by itself.`, findings[0].problem));
+  }
+  return nodes;
+}
+
+function renderBanners(state) {
+  const nodes = [];
+  if (engineUnreachable) nodes.push(banner('The board cannot reach the engine. It keeps trying, and the page shows the last known state.'));
+  if (state) {
+    nodes.push(...pauseBanners(state.jobs));
+    if (state.lastPollError) nodes.push(banner('The engine could not read the client\'s list.', state.lastPollError));
+    if (state.lastLoopError) nodes.push(banner('The engine\'s last pass failed.', state.lastLoopError));
+  }
+  document.getElementById('banners').replaceChildren(...nodes);
+}
+
+function renderGauges(jobs) {
+  const touches = jobs.reduce((total, job) => total + job.runCount, 0);
+  document.getElementById('agents-at-work').textContent = jobs.filter(isAtWork).length;
+  document.getElementById('touches-per-job').textContent = jobs.length === 0 ? '0' : (touches / jobs.length).toFixed(1);
+  document.getElementById('questions-before-you').textContent = jobs.filter(waitsForAnswer).length;
+}
+
+function renderStartForm(names) {
+  document.getElementById('start-label').textContent = `${capitalize(names.ticket)} address`;
+}
+
+function renderStations(state) {
+  const onLine = state.jobs.filter(job => !job.isRejected && !job.parkedFor);
+  for (const station of STATIONS) {
+    const column = document.getElementById(`station-${station}`);
+    const jobs = onLine.filter(job => job.station === station);
+    const cards = jobs.map(stationCard);
+    if (station === 'Queue') cards.push(...state.pendingTickets.map(pendingCard));
+    if (station === 'You' && cards.length === 0) cards.push(element('p', 'empty-note', 'Nothing waits on you.'));
+    column.querySelector('.cards').replaceChildren(...cards);
+    column.querySelector('.station-count').textContent = jobs.length + (station === 'Queue' ? state.pendingTickets.length : 0);
+    column.classList.toggle('has-jobs', jobs.length > 0);
+  }
+}
+
+function renderLanes(jobs) {
+  const parked = jobs.filter(isParkedOnLine);
+  const rejected = jobs.filter(job => job.isRejected);
+  const parkedCards = parked.map(parkedCard);
+  if (parkedCards.length === 0) parkedCards.push(element('p', 'empty-note', 'No job is parked.'));
+  document.getElementById('parked-cards').replaceChildren(...parkedCards);
+  document.getElementById('parked-count').textContent = parked.length;
+  document.getElementById('rejected-lane').hidden = rejected.length === 0;
+  document.getElementById('rejected-cards').replaceChildren(...rejected.map(rejectedCard));
+  document.getElementById('rejected-count').textContent = rejected.length;
+}
+
+function render(state) {
+  const focusKey = document.activeElement?.dataset?.key;
+  renderStartForm(state.displayNames);
+  renderGauges(state.jobs);
+  renderStations(state);
+  renderLanes(state.jobs);
+  const waiting = state.jobs.filter(waitsOnReader).length;
+  document.title = waiting > 0 ? `(${waiting}) ${BOARD_TITLE}` : BOARD_TITLE;
+  if (focusKey) document.querySelector(`[data-key="${CSS.escape(focusKey)}"]`)?.focus();
+}
+
+async function refresh() {
+  try {
+    const response = await fetch('/api/state', { cache: 'no-store' });
+    if (!response.ok) throw new Error(`Status ${response.status}`);
+    const text = await response.text();
+    engineUnreachable = false;
+    if (text !== lastStateText) {
+      lastStateText = text;
+      boardState = JSON.parse(text);
+      render(boardState);
+      document.dispatchEvent(new CustomEvent('board:state', { detail: boardState }));
+    }
+  } catch {
+    engineUnreachable = true;
+  }
+  renderBanners(boardState);
+}
+
+function buildLine() {
+  const columns = STATIONS.map(station => {
+    const column = element('section', `station${station === 'You' ? ' station-you' : ''}`);
+    column.id = `station-${station}`;
+    const head = element('h2', 'station-head', station);
+    head.append(element('span', 'station-count', '0'));
+    column.append(head, element('div', 'cards'));
+    return column;
+  });
+  document.getElementById('line').replaceChildren(...columns);
+}
+
+function watchStartForm() {
+  const address = document.getElementById('start-address');
+  const button = document.getElementById('start-button');
+  document.getElementById('start-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const url = address.value.trim();
+    if (!url) {
+      showStartError(boardState ? `Paste the ${boardState.displayNames.ticket} address first.` : 'Paste the address first.');
+      return;
+    }
+    await act(button, async () => {
+      await post('/api/tickets/start', { url });
+      address.value = '';
+    });
+  });
+}
+
+async function pollForever() {
+  await refresh();
+  setTimeout(pollForever, POLL_MILLISECONDS);
+}
+
+window.board = { get state() { return boardState; }, refresh, post, clientWords, element, capitalize, isWebAddress };
+
+buildLine();
+watchStartForm();
+pollForever();
+</script>
+<script src="job.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,425 @@
+using System.Text.Json;
+using Factory.Engine.Clients;
+using Factory.Engine.Jobs;
+using Factory.Engine.Orchestration;
+
+namespace Factory.Engine.Board;
+
+/// <summary>A job as the board's card shows it.</summary>
+public sealed record JobCard(
+    string Id,
+    string TicketId,
+    string TicketUrl,
+    string Title,
+    Station Station,
+    ParkReason? ParkedFor,
+    bool IsLoginFailure,
+    string? Reason,
+    int Round,
+    bool IsRejected,
+    bool IsDeliveryPending,
+    string? ChangeUrl,
+    string? ChangeNextStep,
+    bool TargetMoved,
+    string? Problem,
+    string? Fault,
+    IReadOnlyList<string> DeniedCommands,
+    int RunCount);
+
+/// <summary>A manual ticket that waits for Start.</summary>
+public sealed record PendingTicket(string Id, string Url, string Title);
+
+/// <summary>One file the board may show for a job. The page reads the text again when <see cref="Size"/> or <see cref="WrittenAt"/> changes.</summary>
+public sealed record JobFile(string Name, long Size, DateTime WrittenAt);
+
+public sealed record JobDetail(JobCard Job, IReadOnlyList<JobFile> Files, IReadOnlyList<JobActionView> Actions);
+
+public sealed record BoardState(
+    DisplayNames DisplayNames,
+    int Rounds,
+    IReadOnlyList<JobCard> Jobs,
+    IReadOnlyList<PendingTicket> PendingTickets,
+    IReadOnlyList<PanelSummary> Panels,
+    IReadOnlyList<JobActionSummary> JobActions,
+    string? LastPollError,
+    string? LastLoopError);
+
+public sealed record PanelSummary(string Name, string Title);
+
+public sealed record JobActionSummary(string Surface, string Name, string Label);
+
+/// <summary>What a client's job action script did. <see cref="Output"/> is its JSON, or null when it printed none.</summary>
+public sealed record ActionOutcome(ScriptOutcome Outcome, JsonElement? Output, string Error);
+
+public sealed record ErrorBody(string Error);
+
+public sealed record StartRequest(string? Url);
+
+public sealed record TextRequest(string? Text);
+
+/// <summary>The board's HTTP routes. Every refusal of a job action, which derives from <see cref="InvalidOperationException"/>, answers 409 with its message. A route that needs the host works with no running loop, because it only moves job files and the loop picks the job up on its next tick.</summary>
+public static class BoardApi
+{
+    private const string QuotePrefix = "> ";
+    private static readonly string[] EvidenceFolderPrefixes = ["round-", "feedback-", "retry-"];
+    private const int MaxEvidenceDepth = 4;
+
+    /// <summary>Maps the routes of the board. <see cref="FactoryHost"/> and <see cref="ClientConfig"/> come from the container.</summary>
+    public static IEndpointRouteBuilder MapBoardApi(this IEndpointRouteBuilder app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+
+        RouteGroupBuilder api = app.MapGroup("/api");
+        api.AddEndpointFilter(async (context, next) =>
+        {
+            try
+            {
+                return await next(context);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Conflict(new ErrorBody(ex.Message));
+            }
+        });
+
+        api.MapGet("/state", GetState);
+        api.MapGet("/jobs/{id}", GetJob);
+        api.MapGet("/jobs/{id}/files/{**name}", GetFile);
+        api.MapGet("/jobs/{id}/diff", GetDiffAsync);
+
+        api.MapPost("/tickets/start", StartTicket);
+        api.MapPost("/jobs/{id}/start", StartPendingTicket);
+        api.MapPost("/jobs/{id}/approve", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.Approve(job.Id)));
+        api.MapPost("/jobs/{id}/feedback", (string id, TextRequest? body, FactoryHost factory) => string.IsNullOrWhiteSpace(body?.Text)
+            ? Results.BadRequest(new ErrorBody("Feedback needs text."))
+            : Act(factory, id, job => factory.Delivery.Feedback(job.Id, body.Text)));
+        api.MapPost("/jobs/{id}/answer", (string id, TextRequest? body, FactoryHost factory) => string.IsNullOrWhiteSpace(body?.Text)
+            ? Results.BadRequest(new ErrorBody("An answer needs text."))
+            : Act(factory, id, job => factory.Stations.Answer(job.Id, body.Text)));
+        api.MapPost("/jobs/{id}/resync", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.Resync(job.Id)));
+        api.MapPost("/jobs/{id}/reject", (string id, FactoryHost factory, IHostApplicationLifetime lifetime) =>
+            ActAsync(factory, id, job => factory.Delivery.RejectAsync(job.Id, lifetime.ApplicationStopping)));
+        api.MapPost("/jobs/{id}/retry", (string id, FactoryHost factory, IHostApplicationLifetime lifetime) =>
+            ActAsync(factory, id, job => factory.Delivery.RetryAsync(job.Id, lifetime.ApplicationStopping)));
+        api.MapPost("/jobs/{id}/action/{name}", (string id, string name, FactoryHost factory, ClientConfig config, IHostApplicationLifetime lifetime) =>
+            RunJobActionAsync(factory, config, id, name, start: true, lifetime.ApplicationStopping));
+        api.MapPost("/jobs/{id}/action/{name}/stop", (string id, string name, FactoryHost factory, ClientConfig config, IHostApplicationLifetime lifetime) =>
+            RunJobActionAsync(factory, config, id, name, start: false, lifetime.ApplicationStopping));
+
+        api.MapPost("/panels/{name}/run", RunPanel);
+        api.MapPost("/stop", (IHostApplicationLifetime lifetime) =>
+        {
+            lifetime.StopApplication();
+
+            return Results.Accepted(value: new { status = "stopping" });
+        });
+
+        return app;
+    }
+
+    private static BoardState GetState(FactoryHost factory, ClientConfig config)
+    {
+        List<JobCard> jobs = [.. factory.Store.LoadAll().Select(job => Card(factory, job))];
+        List<PendingTicket> pending = [.. factory.Queue.PendingManual.Select(ticket => new PendingTicket(ticket.Id, ticket.Url, ticket.Title))];
+
+        return new BoardState(
+            config.DisplayNames,
+            config.Rounds,
+            jobs,
+            pending,
+            [.. config.Panels.Select(panel => new PanelSummary(panel.Name, panel.Title))],
+            [.. config.JobActions.Select(action => new JobActionSummary(action.Surface, action.Name, action.Label))],
+            factory.Queue.LastPollError,
+            factory.LastLoopError);
+    }
+
+    private static IResult GetJob(string id, FactoryHost factory)
+    {
+        JobRecord? job = Find(factory, id);
+
+        return job is null ? NoSuchJob(id) : Results.Ok(new JobDetail(Card(factory, job), ListFiles(factory.Store.GetJobFolder(job.Id)), factory.Actions.ForJob(job)));
+    }
+
+    private static IResult GetFile(string id, string name, FactoryHost factory)
+    {
+        JobRecord? job = Find(factory, id);
+        if (job is null)
+        {
+            return NoSuchJob(id);
+        }
+
+        string folder = factory.Store.GetJobFolder(job.Id);
+        if (!TryResolveFile(folder, name, out string? path, out string? refusal))
+        {
+            return refusal is null ? Results.NotFound(new ErrorBody($"Job {id} has no file '{name}'.")) : Results.BadRequest(new ErrorBody(refusal));
+        }
+
+        using FileStream stream = JobStore.OpenForRead(path);
+        using StreamReader reader = new(stream);
+
+        return Results.Text(reader.ReadToEnd(), "text/plain; charset=utf-8");
+    }
+
+    /// <summary>A job has a diff only while it has a worktree. A job before its start or after its cleanup answers 409 with the reason.</summary>
+    private static async Task<IResult> GetDiffAsync(string id, FactoryHost factory, IHostApplicationLifetime lifetime)
+    {
+        JobRecord? job = Find(factory, id);
+        if (job is null)
+        {
+            return NoSuchJob(id);
+        }
+
+        if (job.WorktreeFolder is null || job.TargetBranch is null || !Directory.Exists(job.WorktreeFolder))
+        {
+            return Results.Conflict(new ErrorBody("The job has no worktree at this moment, so the board has no diff to show."));
+        }
+
+        JobDiff diff = await DiffReader.ReadAsync(job.WorktreeFolder, job.TargetBranch, lifetime.ApplicationStopping);
+
+        return diff.Error is null ? Results.Ok(diff) : Results.Conflict(new ErrorBody($"The engine could not read the job's diff: {diff.Error}"));
+    }
+
+    private static async Task<IResult> StartTicket(StartRequest? body, FactoryHost factory, IHostApplicationLifetime lifetime)
+    {
+        if (string.IsNullOrWhiteSpace(body?.Url))
+        {
+            return Results.BadRequest(new ErrorBody("Start needs the ticket address."));
+        }
+
+        return await StartAsync(factory, body.Url.Trim(), lifetime.ApplicationStopping);
+    }
+
+    /// <summary>Start on a card of a manual ticket: the id is the ticket's, because the ticket has no job yet.</summary>
+    private static async Task<IResult> StartPendingTicket(string id, FactoryHost factory, IHostApplicationLifetime lifetime)
+    {
+        QueuedTicket? ticket = factory.Queue.PendingManual.FirstOrDefault(pending => pending.Id == id);
+
+        return ticket is null
+            ? Results.NotFound(new ErrorBody($"No ticket '{id}' waits for Start."))
+            : await StartAsync(factory, ticket.Url, lifetime.ApplicationStopping);
+    }
+
+    private static async Task<IResult> StartAsync(FactoryHost factory, string url, CancellationToken cancellationToken)
+    {
+        StartResult result = await factory.Queue.StartAsync(url, cancellationToken);
+
+        return result.Outcome switch
+        {
+            StartOutcome.Started => Results.Ok(Card(factory, result.Job!)),
+            StartOutcome.AlreadyHasJob => Results.Conflict(new ErrorBody($"That ticket already has job {result.Job!.Id}.")),
+            _ => Results.BadRequest(new ErrorBody(result.Reason ?? "The ticket was refused.")),
+        };
+    }
+
+    /// <summary>The panel service is not part of the board yet, so the route checks the name and says so.</summary>
+    private static IResult RunPanel(string name, ClientConfig config)
+    {
+        return config.Panels.Any(panel => panel.Name == name)
+            ? Results.Json(new ErrorBody("The board has no panel service yet."), statusCode: StatusCodes.Status501NotImplemented)
+            : Results.NotFound(new ErrorBody($"No panel '{name}'."));
+    }
+
+    private static async Task<IResult> RunJobActionAsync(FactoryHost factory, ClientConfig config, string id, string name, bool start, CancellationToken cancellationToken)
+    {
+        JobRecord? job = Find(factory, id);
+        if (job is null)
+        {
+            return NoSuchJob(id);
+        }
+
+        JobActionConfig? action = config.JobActions.FirstOrDefault(candidate => candidate.Name == name);
+        if (action is null)
+        {
+            return Results.NotFound(new ErrorBody($"No job action '{name}'."));
+        }
+
+        ScriptResult result = start
+            ? await factory.Actions.StartAsync(job.Id, action, cancellationToken)
+            : await factory.Actions.StopAsync(job.Id, action, cancellationToken);
+
+        return Results.Ok(new ActionOutcome(result.Outcome, result.Json, result.Stderr.Trim()));
+    }
+
+    private static IResult Act(FactoryHost factory, string id, Func<JobRecord, JobRecord> action)
+    {
+        JobRecord? job = Find(factory, id);
+
+        return job is null ? NoSuchJob(id) : Results.Ok(Card(factory, action(job)));
+    }
+
+    private static async Task<IResult> ActAsync(FactoryHost factory, string id, Func<JobRecord, Task<JobRecord>> action)
+    {
+        JobRecord? job = Find(factory, id);
+
+        return job is null ? NoSuchJob(id) : Results.Ok(Card(factory, await action(job)));
+    }
+
+    private static IResult NoSuchJob(string id)
+    {
+        return Results.NotFound(new ErrorBody($"No job '{id}'."));
+    }
+
+    /// <summary>Returns null for an unknown job and for an id that is no plain folder name.</summary>
+    private static JobRecord? Find(FactoryHost factory, string id)
+    {
+        try
+        {
+            return factory.Store.Load(id);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private static JobCard Card(FactoryHost factory, JobRecord job)
+    {
+        string folder = factory.Store.GetJobFolder(job.Id);
+
+        return new JobCard(
+            job.Id,
+            job.TicketId,
+            job.TicketUrl,
+            ReadTitle(folder, job),
+            job.Station,
+            job.ParkedFor,
+            job.IsLoginFailure,
+            job.Reason,
+            job.Round,
+            job.IsRejected,
+            job.IsDeliveryPending,
+            job.ChangeUrl,
+            job.ChangeNextStep,
+            factory.Delivery.IsTargetMoved(job.Id),
+            factory.Delivery.JobProblems.GetValueOrDefault(job.Id) ?? factory.Actions.Problems.GetValueOrDefault(job.Id),
+            factory.JobFaults.TryGetValue(job.Id, out JobFault? fault) ? fault.Message : null,
+            job.DeniedCommands,
+            CountRuns(folder));
+    }
+
+    /// <summary>The first quoted line of <c>ticket.md</c> reads <c>&lt;id&gt;: &lt;title&gt;</c>. The id alone stands in when the file is missing.</summary>
+    private static string ReadTitle(string jobFolder, JobRecord job)
+    {
+        try
+        {
+            using FileStream stream = JobStore.OpenForRead(Path.Combine(jobFolder, JobStore.TicketFileName));
+            using StreamReader reader = new(stream);
+            string line = reader.ReadLine() ?? string.Empty;
+            line = line.StartsWith(QuotePrefix, StringComparison.Ordinal) ? line[QuotePrefix.Length..] : line;
+            string idPrefix = job.TicketId + ": ";
+            line = line.StartsWith(idPrefix, StringComparison.Ordinal) ? line[idPrefix.Length..] : line;
+
+            return string.IsNullOrWhiteSpace(line) ? job.TicketId : line.Trim();
+        }
+        catch (IOException)
+        {
+            return job.TicketId;
+        }
+    }
+
+    private static int CountRuns(string jobFolder)
+    {
+        try
+        {
+            using FileStream stream = JobStore.OpenForRead(Path.Combine(jobFolder, StationRunner.RunsFileName));
+            using StreamReader reader = new(stream);
+            int count = 0;
+            while (reader.ReadLine() is { } line)
+            {
+                count += string.IsNullOrWhiteSpace(line) ? 0 : 1;
+            }
+
+            return count;
+        }
+        catch (IOException)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>The files of the job folder the board may show: its top-level files, and the files inside the round, feedback and retry folders. Other folders, such as a worktree, stay out, and so do <c>job.json</c>, temp files, the agents' system prompts and the job action markers.</summary>
+    private static List<JobFile> ListFiles(string jobFolder)
+    {
+        List<JobFile> files = [];
+        CollectFiles(jobFolder, string.Empty, 0, files);
+
+        return files;
+    }
+
+    private static void CollectFiles(string folder, string relative, int depth, List<JobFile> files)
+    {
+        if (!Directory.Exists(folder))
+        {
+            return;
+        }
+
+        foreach (string file in Directory.EnumerateFiles(folder).Order(StringComparer.Ordinal))
+        {
+            string fileName = Path.GetFileName(file);
+            if (!IsHiddenFile(fileName))
+            {
+                FileInfo info = new(file);
+                files.Add(new JobFile(relative + fileName, info.Length, info.LastWriteTimeUtc));
+            }
+        }
+
+        if (depth >= MaxEvidenceDepth)
+        {
+            return;
+        }
+
+        foreach (string subfolder in Directory.EnumerateDirectories(folder).Order(StringComparer.Ordinal))
+        {
+            string folderName = Path.GetFileName(subfolder);
+            if (EvidenceFolderPrefixes.Any(prefix => folderName.StartsWith(prefix, StringComparison.Ordinal)))
+            {
+                CollectFiles(subfolder, $"{relative}{folderName}/", depth + 1, files);
+            }
+        }
+    }
+
+    private static bool IsHiddenFile(string fileName)
+    {
+        return fileName == JobStore.JobFileName
+            || JobActionService.IsMarkerFile(fileName)
+            || fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)
+            || (fileName.StartsWith("system-prompt-", StringComparison.Ordinal) && fileName.EndsWith(".md", StringComparison.Ordinal));
+    }
+
+    /// <summary>Resolves a file name from the route. A name that leaves the job folder gives a refusal text. A name inside it that the board does not list gives no path and no refusal.</summary>
+    private static bool TryResolveFile(string jobFolder, string routeName, out string path, out string? refusal)
+    {
+        path = string.Empty;
+        refusal = null;
+
+        // Kestrel keeps an encoded slash as it is, so the name is decoded here and checked once, in its final form.
+        string name = Uri.UnescapeDataString(routeName);
+
+        string[] segments = name.Split('/');
+        if (name.Contains('\\') || name.Contains(':') || Path.IsPathRooted(name) || segments.Any(segment => segment is "" or "." or ".."))
+        {
+            refusal = "The file name must stay inside the job folder.";
+
+            return false;
+        }
+
+        string folderFull = Path.GetFullPath(jobFolder);
+        string full = Path.GetFullPath(Path.Combine(folderFull, name));
+        if (!full.StartsWith(folderFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            refusal = "The file name must stay inside the job folder.";
+
+            return false;
+        }
+
+        string relative = Path.GetRelativePath(folderFull, full).Replace('\\', '/');
+        if (!ListFiles(folderFull).Any(file => string.Equals(file.Name, relative, StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        path = full;
+
+        return true;
+    }
+}

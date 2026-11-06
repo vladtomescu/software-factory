@@ -429,6 +429,29 @@ public sealed class WholeJobTests : IDisposable
         Assert.Equal(GoodGreeting, File.ReadAllText(Path.Combine(Worktree(JobId), "greeting.txt")));
     }
 
+    [Theory]
+    [InlineData("login-failure.json", true)]
+    [InlineData("hand-built-session-limit.json", false)]
+    public async Task EngineProgram_RunPausesTheJob_CardSaysWhetherTheLoginFailed(string reply, bool isLoginFailure)
+    {
+        AddTicket(JobId);
+        int port = FindFreePort();
+        SetPort(port);
+        await using EngineProcess engine = EngineProcess.Start(_clientFolder, new Dictionary<string, string>
+        {
+            ["STUB_CAPTURE"] = Path.Combine(_root, "stub-capture.json"),
+            ["STUB_MODE"] = "none",
+            ["STUB_REPLY_FILE"] = Path.Combine(AppContext.BaseDirectory, "Fixtures", "runs", reply),
+            ["STUB_EXIT_CODE"] = "1",
+        });
+        await engine.WaitForStateAsync(port);
+
+        JsonElement card = await engine.WaitForParkedCardAsync(port, JobId);
+
+        Assert.Equal(nameof(ParkReason.UsageLimit), card.GetProperty("parkedFor").GetString());
+        Assert.Equal(isLoginFailure, card.GetProperty("isLoginFailure").GetBoolean());
+    }
+
     [Fact]
     public async Task Restart_PendingDelivery_DeliversOnceAfterTheRestart()
     {
@@ -661,6 +684,30 @@ public sealed class WholeJobTests : IDisposable
             }
 
             Assert.Fail("The engine never answered.");
+        }
+
+        /// <summary>Returns the job's card from the board once the job has parked.</summary>
+        public async Task<JsonElement> WaitForParkedCardAsync(int port, string jobId)
+        {
+            using HttpClient client = new() { Timeout = TimeSpan.FromSeconds(5) };
+            Stopwatch watch = Stopwatch.StartNew();
+            while (watch.Elapsed < ProcessBound)
+            {
+                using JsonDocument state = JsonDocument.Parse(await client.GetStringAsync($"http://127.0.0.1:{port}/api/state"));
+                foreach (JsonElement card in state.RootElement.GetProperty("jobs").EnumerateArray())
+                {
+                    if (card.GetProperty("id").GetString() == jobId && card.GetProperty("parkedFor").ValueKind != JsonValueKind.Null)
+                    {
+                        return card.Clone();
+                    }
+                }
+
+                await Task.Delay(100);
+            }
+
+            Assert.Fail($"Job {jobId} never parked.");
+
+            throw new InvalidOperationException("Unreachable.");
         }
 
         /// <summary>Kills the program and everything it started, with no chance to save anything.</summary>

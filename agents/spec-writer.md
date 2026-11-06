@@ -91,6 +91,7 @@ List each surface that applies on the `SURFACES:` line, or write `none`.
 - Make each acceptance criterion checkable by someone who has only the repo. Name a command, a page and what it shows, or a file and its content.
 - The verifier tests each criterion at runtime, so prefer checks on the local machine.
 - Mark a criterion that needs a live system, and name the exact command it needs.
+- A live system command that the allow-list lacks is no reason for `QUESTION`. The builder runs it once, and a denied run parks the job with that command for a person.
 - The gate runs the client's checks every round, so do not restate them as criteria.
 - Ask for new tests where the repo has a test runner and the behaviour can be tested.
 - Prefer the smallest change that fully meets the ticket. Add no options, fallbacks or extras.

@@ -14,6 +14,9 @@ public sealed record JobRecord
     /// <summary>What the job waits for while it is in the parked lane, otherwise null. The job keeps its <see cref="Station"/> and returns there.</summary>
     public ParkReason? ParkedFor { get; init; }
 
+    /// <summary>True while the job waits at <see cref="ParkReason.UsageLimit"/> because the login failed, and not because a usage limit is reached.</summary>
+    public bool IsLoginFailure { get; init; }
+
     /// <summary>Why the job parked, failed its round or returned to You. The next move clears it, so it always describes the latest move.</summary>
     public string? Reason { get; init; }
 

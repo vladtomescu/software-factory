@@ -40,7 +40,7 @@ public abstract record JobMove
 
     public sealed record ChangeClosed(string Reason) : JobMove;
 
-    public sealed record Park(ParkReason For, string Reason) : JobMove;
+    public sealed record Park(ParkReason For, string Reason, bool IsLoginFailure = false) : JobMove;
 
     public sealed record BlockersDone : JobMove;
 
@@ -90,9 +90,9 @@ public sealed class JobStateMachine
             JobMove.Retry when job.IsRejected => Restart(job),
             JobMove.Resync when IsActiveAt(job, Station.Deliver) && job.ChangeUrl is not null && !job.IsDeliveryPending => job with { IsDeliveryPending = true, Reason = null },
             JobMove.ChangeOpened opened when IsActiveAt(job, Station.Deliver) => job with { ChangeUrl = opened.Url, ChangeNextStep = opened.NextStep, IsDeliveryPending = false, Reason = null },
-            JobMove.ChangeMerged when HasOpenChange(job) => Enter(job, Station.Merged) with { ParkedFor = null, IsDeliveryPending = false },
-            JobMove.ChangeClosed closed when HasOpenChange(job) => job with { Station = Station.You, ParkedFor = null, IsDeliveryPending = false, Reason = closed.Reason, ChangeUrl = null, ChangeNextStep = null },
-            JobMove.Park park when CanPark(job, park.For) => job with { ParkedFor = park.For, Reason = park.Reason },
+            JobMove.ChangeMerged when HasOpenChange(job) => Enter(job, Station.Merged) with { ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false },
+            JobMove.ChangeClosed closed when HasOpenChange(job) => job with { Station = Station.You, ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false, Reason = closed.Reason, ChangeUrl = null, ChangeNextStep = null },
+            JobMove.Park park when CanPark(job, park.For) => job with { ParkedFor = park.For, Reason = park.Reason, IsLoginFailure = park.IsLoginFailure },
             JobMove.BlockersDone when job.ParkedFor is ParkReason.Blocker => Unpark(job),
             JobMove.Answer when job.ParkedFor is ParkReason.Question or ParkReason.Command => Unpark(job),
             JobMove.TryAgain when job.ParkedFor is ParkReason.UsageLimit or ParkReason.Environment => Unpark(job),
@@ -148,7 +148,7 @@ public sealed class JobStateMachine
 
     private static JobRecord Unpark(JobRecord job)
     {
-        return job with { ParkedFor = null, Reason = null };
+        return job with { ParkedFor = null, IsLoginFailure = false, Reason = null };
     }
 
     private static JobRecord Restart(JobRecord job)

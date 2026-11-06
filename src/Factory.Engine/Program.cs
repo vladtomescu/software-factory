@@ -1,10 +1,13 @@
 using System.Net;
+using System.Text.Json.Serialization;
+using Factory.Engine.Board;
 using Factory.Engine.Clients;
 using Factory.Engine.Orchestration;
 using Factory.Engine.Runs;
 
 const int FailedStart = 1;
 const string AgentsFolderName = "agents";
+const string WebRootFolderName = "wwwroot";
 
 IConfiguration arguments = new ConfigurationBuilder().AddCommandLine(args).Build();
 string? clientFolder = arguments["client"];
@@ -29,11 +32,24 @@ catch (ClientConfigException ex)
     return FailedStart;
 }
 
-WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+// The content root is the current folder, so the board's files come from next to the program.
+WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    WebRootPath = Path.Combine(AppContext.BaseDirectory, WebRootFolderName),
+});
 builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, config.Port));
-WebApplication app = builder.Build();
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
-app.MapGet("/api/state", () => Results.Ok(new { status = "running" }));
+// The host stays out of the hosted services: the program starts its loop itself, after the port is taken.
+builder.Services.AddSingleton(config);
+builder.Services.AddSingleton(factory);
+
+WebApplication app = builder.Build();
+app.UseOriginGuard();
+app.UseDefaultFiles();
+app.UseStaticFiles();
+app.MapBoardApi();
 
 // The port comes first: a second instance of a client fails here, before it can touch a job.
 try

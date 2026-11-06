@@ -5,7 +5,7 @@ using Factory.Engine.Runs;
 namespace Factory.ClaudeStub;
 
 /// <summary>A stand-in for the claude executable. It records how it was started in the file named by STUB_CAPTURE and prints a valid reply.</summary>
-/// <remarks>STUB_MODE picks a process shape to test. <c>hang</c> starts a sleeping child and does not exit. <c>hang-orphan</c> starts a middle child that starts a sleeper and exits, then does not exit itself. <c>exit-holding-pipe</c> starts a sleeping child that inherits stdout, prints the reply and exits. Every wait ends by itself, so a process that a failed test leaves behind still disappears.</remarks>
+/// <remarks>STUB_MODE picks a process shape to test. <c>hang</c> starts a sleeping child and does not exit. <c>hang-orphan</c> starts a middle child that starts a sleeper and exits, then does not exit itself. <c>exit-holding-pipe</c> starts a sleeping child that inherits stdout, prints the reply and exits. Every wait ends by itself, so a process that a failed test leaves behind still disappears. STUB_REPLY_FILE names a recorded reply to print in place of the valid one, and STUB_EXIT_CODE sets the exit code that goes with it.</remarks>
 internal static class Stub
 {
     private static readonly TimeSpan LongestLife = TimeSpan.FromMinutes(2);
@@ -50,6 +50,15 @@ internal static class Stub
                     StartSleeper(capturePath + ".child");
                     break;
             }
+        }
+
+        string? replyFile = Environment.GetEnvironmentVariable("STUB_REPLY_FILE");
+        if (replyFile is not null)
+        {
+            using Stream stdout = Console.OpenStandardOutput();
+            stdout.Write(File.ReadAllBytes(replyFile));
+
+            return int.Parse(Environment.GetEnvironmentVariable("STUB_EXIT_CODE") ?? "0");
         }
 
         Console.Out.Write("{\"is_error\":false,\"subtype\":\"success\",\"result\":\"stub reply\",\"session_id\":\"stub-session\",\"duration_ms\":5,\"total_cost_usd\":0.01,\"usage\":{\"input_tokens\":3,\"output_tokens\":4},\"permission_denials\":[]}");

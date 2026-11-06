@@ -172,7 +172,7 @@ public sealed class QueueService
 
             if (!TryParseTickets(result, out List<QueuedTicket> tickets, out string? error) || tickets.Count != 1)
             {
-                return new StartResult(StartOutcome.Refused, null, error ?? "The tickets script did not return exactly one ticket.");
+                return new StartResult(StartOutcome.Refused, null, error ?? "The tickets script did not return exactly one entry.");
             }
 
             QueuedTicket ticket = tickets[0];
@@ -277,7 +277,7 @@ public sealed class QueueService
 
         if (root.ValueKind is not (JsonValueKind.Array or JsonValueKind.Object))
         {
-            error = "The tickets script printed neither a ticket nor a list of tickets.";
+            error = "The tickets script printed neither one entry nor a list.";
 
             return false;
         }

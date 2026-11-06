@@ -43,6 +43,7 @@ public sealed class DeliveryServiceTests : IDisposable
     private readonly Queue<ScriptResult> _publishResults = new();
     private readonly Queue<ScriptResult> _stateResults = new();
     private readonly Queue<ScriptResult> _cleanupResults = new();
+    private readonly List<int> _cleanupsSeenByActionStops = [];
     private readonly DeliveryService _service;
 
     public DeliveryServiceTests()
@@ -139,7 +140,7 @@ public sealed class DeliveryServiceTests : IDisposable
 
     private DeliveryService NewService()
     {
-        return new DeliveryService(_store, _machine, NewStation(), FakeDeliver, FakeChangeState, FakeCleanup, FakeRelease);
+        return new DeliveryService(_store, _machine, NewStation(), FakeDeliver, FakeChangeState, FakeCleanup, FakeRelease, FakeStopJobActions);
     }
 
     private StationRunner NewStation()
@@ -203,6 +204,13 @@ public sealed class DeliveryServiceTests : IDisposable
         _events.Add(CleanupEvent);
 
         return Task.FromResult(_cleanupResults.TryDequeue(out ScriptResult? result) ? result : Script(0));
+    }
+
+    private Task FakeStopJobActions(string jobId, CancellationToken cancellationToken)
+    {
+        _cleanupsSeenByActionStops.Add(_events.Count(entry => entry == CleanupEvent));
+
+        return Task.CompletedTask;
     }
 
     private Task<bool> FakeRelease(CancellationToken cancellationToken)
@@ -497,7 +505,7 @@ public sealed class DeliveryServiceTests : IDisposable
             token.ThrowIfCancellationRequested();
 
             return Task.FromResult(Script(0));
-        }, FakeChangeState, FakeCleanup, FakeRelease);
+        }, FakeChangeState, FakeCleanup, FakeRelease, FakeStopJobActions);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelling.DeliverAsync(JobId, cancelled.Token).WaitAsync(Bound));
 
@@ -655,6 +663,51 @@ public sealed class DeliveryServiceTests : IDisposable
         Assert.Equal([CleanupEvent], _events);
         Assert.True(File.Exists(JobFile(DeliveryService.CleanupFileName)));
         Assert.Empty(_runner.Roles);
+    }
+
+    [Fact]
+    public async Task RejectAsync_AtYou_StopsJobActionsBeforeTheCleanup()
+    {
+        AtYou();
+
+        await _service.RejectAsync(JobId).WaitAsync(Bound);
+
+        Assert.Equal([0], _cleanupsSeenByActionStops);
+        Assert.Contains(CleanupEvent, _events);
+    }
+
+    [Fact]
+    public async Task RejectAsync_Refused_StopsNoJobAction()
+    {
+        Save(Base() with { Station = Station.Build });
+
+        await Assert.ThrowsAsync<IllegalJobMoveException>(() => _service.RejectAsync(JobId).WaitAsync(Bound));
+
+        Assert.Empty(_cleanupsSeenByActionStops);
+    }
+
+    [Fact]
+    public async Task WrapUpAsync_Merged_StopsJobActionsBeforeTheCleanup()
+    {
+        Save(Base() with { Station = Station.Merged });
+        File.WriteAllText(JobFile(DeliveryService.FindingsRunFileName), "done");
+
+        await _service.WrapUpAsync(JobId).WaitAsync(Bound);
+
+        Assert.Equal([0], _cleanupsSeenByActionStops);
+        Assert.Contains(CleanupEvent, _events);
+    }
+
+    [Fact]
+    public async Task RetryAsync_ActionMarkerLeft_KeepsTheMarkerInTheJobFolder()
+    {
+        AtYou();
+        await _service.RejectAsync(JobId).WaitAsync(Bound);
+        File.WriteAllText(JobFile("action-sandbox.json"), "{}");
+
+        await _service.RetryAsync(JobId).WaitAsync(Bound);
+
+        Assert.True(File.Exists(JobFile("action-sandbox.json")));
     }
 
     [Fact]
@@ -1188,7 +1241,7 @@ public sealed class DeliveryServiceTests : IDisposable
             blockerDone = true;
 
             return Task.FromResult(Script(0));
-        }, queue.PollAsync);
+        }, queue.PollAsync, FakeStopJobActions);
 
         await PollAndWrapUp(service);
 
@@ -1207,7 +1260,7 @@ public sealed class DeliveryServiceTests : IDisposable
         JobStore store = new(Path.Combine(client, "jobs"));
         StationRunner station = new(config, store, _machine, _runner, scripts.PrepareAsync, scripts.ChecksAsync, _commonAgents);
         QueueService queue = new(scripts.TicketsAsync, store, _machine, config.Concurrency);
-        DeliveryService service = new(store, _machine, station, scripts.DeliverAsync, scripts.ChangeStateAsync, scripts.CleanupAsync, queue.PollAsync);
+        DeliveryService service = new(store, _machine, station, scripts.DeliverAsync, scripts.ChangeStateAsync, scripts.CleanupAsync, queue.PollAsync, FakeStopJobActions);
 
         await queue.PollAsync().WaitAsync(Bound);
         await queue.StartAsync(queue.PendingManual.Single(ticket => ticket.Id == "2").Url).WaitAsync(Bound);

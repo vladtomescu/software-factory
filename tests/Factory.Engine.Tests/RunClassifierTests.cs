@@ -49,6 +49,7 @@ public sealed class RunClassifierTests
     }
 
     [Theory]
+    [InlineData("login-failure.json", RunOutcome.LoginFailure)]
     [InlineData("hand-built-login-failure.json", RunOutcome.LoginFailure)]
     [InlineData("hand-built-not-logged-in.json", RunOutcome.LoginFailure)]
     [InlineData("hand-built-status-401.json", RunOutcome.LoginFailure)]

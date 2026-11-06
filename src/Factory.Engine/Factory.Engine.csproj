@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <None Include="..\..\agents\*.md" Link="agents\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Update="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

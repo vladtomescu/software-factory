@@ -470,7 +470,7 @@ public sealed class StationRunner
             _ => "A usage limit is reached",
         };
 
-        return Move(job, new JobMove.Park(ParkReason.UsageLimit, $"{kind}: {result.Message}"));
+        return Move(job, new JobMove.Park(ParkReason.UsageLimit, $"{kind}: {result.Message}", result.Outcome == RunOutcome.LoginFailure));
     }
 
     private JobRecord ParkWithQuestion(JobRecord job, ParkReason reason, string role, string text)
@@ -566,7 +566,7 @@ public sealed class StationRunner
 
     private void AppendQuestions(JobRecord job, string text)
     {
-        File.AppendAllText(Path.Combine(_store.GetJobFolder(job.Id), QuestionsFileName), text, new UTF8Encoding(false));
+        _store.AppendText(job.Id, QuestionsFileName, text);
     }
 
     private void AppendRunLog(JobRecord job, string role, string model, RunResult result)
@@ -594,7 +594,7 @@ public sealed class StationRunner
         string line = JsonSerializer.Serialize(entry, RunLogOptions) + "\n";
         lock (_fileLock)
         {
-            File.AppendAllText(Path.Combine(_store.GetJobFolder(job.Id), RunsFileName), line, new UTF8Encoding(false));
+            _store.AppendText(job.Id, RunsFileName, line);
         }
     }
 
@@ -685,7 +685,8 @@ public static class ChangedPaths
         });
     }
 
-    private static async Task<(string Output, string? Error)> RunGitAsync(string worktree, string[] arguments, CancellationToken cancellationToken)
+    /// <summary>Runs git in the worktree. An exit code above <paramref name="highestGoodExitCode"/> gives an error text.</summary>
+    internal static async Task<(string Output, string? Error)> RunGitAsync(string worktree, string[] arguments, CancellationToken cancellationToken, int highestGoodExitCode = 0)
     {
         ProcessStartInfo startInfo = new("git");
         startInfo.ArgumentList.Add("-C");
@@ -706,7 +707,7 @@ public static class ChangedPaths
             cancellationToken.ThrowIfCancellationRequested();
         }
 
-        return result.ExitCode == 0
+        return result.ExitCode >= 0 && result.ExitCode <= highestGoodExitCode
             ? (Encoding.UTF8.GetString(result.Stdout), null)
             : (string.Empty, $"git {arguments[0]} exited with code {result.ExitCode}: {Encoding.UTF8.GetString(result.Stderr).Trim()}");
     }

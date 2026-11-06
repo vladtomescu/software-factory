@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Factory board">
+  <rect width="512" height="512" fill="#17302b"/>
+  <rect x="48" y="296" width="416" height="28" fill="#dce3dd"/>
+  <rect x="72" y="212" width="72" height="72" fill="#dce3dd"/>
+  <rect x="164" y="212" width="72" height="72" fill="#dce3dd"/>
+  <rect x="268" y="120" width="104" height="164" fill="#f5c400"/>
+  <rect x="392" y="212" width="48" height="72" fill="#8fa198"/>
+</svg>
