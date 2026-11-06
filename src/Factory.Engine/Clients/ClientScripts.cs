@@ -28,10 +28,10 @@ public enum DeliverStep
 /// <summary>The result of one script call. <see cref="Json"/> is the parsed stdout, or null when stdout is empty, not JSON or not UTF-8; <see cref="JsonError"/> then names the problem.</summary>
 public sealed record ScriptResult(int ExitCode, ScriptOutcome Outcome, string Stdout, string Stderr, JsonElement? Json, string? JsonError);
 
-/// <summary>Calls the client scripts with <c>pwsh -NoProfile -File</c>. Scripts print JSON on stdout and errors on stderr, and each sets <c>[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)</c> first, because pwsh otherwise writes redirected output in the console code page. A script that does not start returns <see cref="ScriptOutcome.EnvironmentFailure"/>.</summary>
+/// <summary>Calls the client scripts with <c>pwsh -NoProfile -File</c>. Scripts print JSON on stdout and errors on stderr, and each sets <c>[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)</c> first, because pwsh otherwise writes redirected output in the console code page. A script that does not start, or that passes the client's script time limit, returns <see cref="ScriptOutcome.EnvironmentFailure"/>.</summary>
 public sealed class ClientScripts
 {
-    private const int StartFailureExitCode = -1;
+    private const int NoExitCode = -1;
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
@@ -104,7 +104,7 @@ public sealed class ClientScripts
         return RunAsync(Path.Combine(_config.ScriptsFolder, scriptName), arguments, killOnClose: true, cancellationToken);
     }
 
-    /// <summary>Runs one script inside its own job object. Cancellation kills the script and all its descendants, then throws.</summary>
+    /// <summary>Runs one script inside its own job object. Cancellation kills the script and all its descendants, then throws. The time limit kills them too, and the job is not at fault.</summary>
     private async Task<ScriptResult> RunAsync(string scriptPath, IReadOnlyList<string> arguments, bool killOnClose, CancellationToken cancellationToken)
     {
         ProcessStartInfo startInfo = new(_pwsh) { WorkingDirectory = _config.ClientFolder };
@@ -116,15 +116,21 @@ public sealed class ClientScripts
             startInfo.ArgumentList.Add(argument);
         }
 
-        ChildProcessResult child = await ChildProcess.RunAsync(startInfo, killOnClose, cancellationToken);
+        using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(TimeSpan.FromMinutes(_config.ScriptTimeLimitMinutes));
+
+        ChildProcessResult child = await ChildProcess.RunAsync(startInfo, killOnClose, limit.Token);
         if (child.StartFailure is not null)
         {
-            return new ScriptResult(StartFailureExitCode, ScriptOutcome.EnvironmentFailure, string.Empty, child.StartFailure, null, null);
+            return new ScriptResult(NoExitCode, ScriptOutcome.EnvironmentFailure, string.Empty, child.StartFailure, null, null);
         }
 
         if (child.WasKilled)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            string message = $"The script {Path.GetFileName(scriptPath)} passed its time limit of {_config.ScriptTimeLimitMinutes:0.##} minutes and was ended with its child processes.";
+
+            return new ScriptResult(NoExitCode, ScriptOutcome.EnvironmentFailure, string.Empty, message, null, null);
         }
 
         return BuildResult(child);

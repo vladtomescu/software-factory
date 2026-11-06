@@ -132,7 +132,8 @@ public sealed class JobStore
         return string.Join('\n', lines.Select(line => line.StartsWith(QuotePrefix, StringComparison.Ordinal) ? line[QuotePrefix.Length..] : string.Empty));
     }
 
-    private string GetJobFolder(string jobId)
+    /// <summary>Returns the folder of one job. Throws when the id is not a plain folder name.</summary>
+    public string GetJobFolder(string jobId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(jobId);
         if (jobId != Path.GetFileName(jobId) || jobId is "." or "..")

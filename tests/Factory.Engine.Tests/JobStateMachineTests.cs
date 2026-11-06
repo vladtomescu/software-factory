@@ -8,13 +8,14 @@ public class JobStateMachineTests
     private const string Sonnet = "sonnet";
     private const string Opus = "opus";
     private const string Worktree = "W:/work/job-1";
+    private const string Target = "main";
+    private const string ChangeUrl = "https://host.test/change/1";
 
     private static readonly JobRecord NewJob = new()
     {
         Id = "job-1",
         TicketId = "ticket-1",
         TicketUrl = "https://tracker.test/ticket-1",
-        Title = "A ticket",
     };
 
     private static readonly JobRecord BuiltJob = NewJob with { Round = 1, RoutedBuilderModel = Sonnet };
@@ -34,6 +35,7 @@ public class JobStateMachineTests
         ["Merged"] = BuiltJob with { Station = Station.Merged },
         ["Rejected"] = BuiltJob with { Station = Station.You, IsRejected = true },
         ["Queue/Blocker"] = NewJob with { ParkedFor = ParkReason.Blocker },
+        ["Queue/Environment"] = NewJob with { ParkedFor = ParkReason.Environment },
         ["Spec/Question"] = NewJob with { Station = Station.Spec, ParkedFor = ParkReason.Question },
         ["Spec/UsageLimit"] = NewJob with { Station = Station.Spec, ParkedFor = ParkReason.UsageLimit },
         ["Spec/Environment"] = NewJob with { Station = Station.Spec, ParkedFor = ParkReason.Environment },
@@ -44,13 +46,22 @@ public class JobStateMachineTests
         ["Verify/Environment"] = BuiltJob with { Station = Station.Verify, ParkedFor = ParkReason.Environment },
         ["Review/UsageLimit"] = BuiltJob with { Station = Station.Review, ParkedFor = ParkReason.UsageLimit },
         ["Deliver/Environment"] = BuiltJob with { Station = Station.Deliver, ParkedFor = ParkReason.Environment },
+        ["DeliverPending"] = BuiltJob with { Station = Station.Deliver, IsDeliveryPending = true },
+        ["DeliverPendingOpenChange"] = BuiltJob with { Station = Station.Deliver, IsDeliveryPending = true, ChangeUrl = ChangeUrl },
+        ["BuildOpenChange"] = BuiltJob with { Station = Station.Build, ChangeUrl = ChangeUrl },
+        ["BuildOpenChange/Question"] = BuiltJob with { Station = Station.Build, ChangeUrl = ChangeUrl, ParkedFor = ParkReason.Question },
+        ["VerifyOpenChange/Environment"] = BuiltJob with { Station = Station.Verify, ChangeUrl = ChangeUrl, ParkedFor = ParkReason.Environment },
+        ["ReviewOpenChange"] = BuiltJob with { Station = Station.Review, ChangeUrl = ChangeUrl },
+        ["YouOpenChange"] = BuiltJob with { Station = Station.You, ChangeUrl = ChangeUrl },
+        ["RejectedOpenChange"] = BuiltJob with { Station = Station.You, ChangeUrl = ChangeUrl, IsRejected = true },
+        ["MergedOpenChange"] = BuiltJob with { Station = Station.Merged, ChangeUrl = ChangeUrl },
     };
 
     /// <summary>Every move the matrix tries, by name. A park counts once per reason, because each reason has its own legal stations.</summary>
     private static readonly Dictionary<string, JobMove> Moves = new()
     {
-        ["Start"] = new JobMove.Start(Worktree),
-        ["SpecReady"] = new JobMove.SpecReady(Sonnet),
+        ["Start"] = new JobMove.Start(Worktree, Target),
+        ["SpecReady"] = new JobMove.SpecReady(Sonnet, JobRisk.Medium),
         ["BuildReady"] = new JobMove.BuildReady(),
         ["VerifyPassed"] = new JobMove.VerifyPassed(),
         ["ReviewPassed"] = new JobMove.ReviewPassed(),
@@ -59,6 +70,7 @@ public class JobStateMachineTests
         ["Feedback"] = new JobMove.Feedback(),
         ["Reject"] = new JobMove.Reject(),
         ["Retry"] = new JobMove.Retry(),
+        ["Resync"] = new JobMove.Resync(),
         ["ChangeOpened"] = new JobMove.ChangeOpened("https://host.test/change/1", "Merge it"),
         ["ChangeMerged"] = new JobMove.ChangeMerged(),
         ["ChangeClosed"] = new JobMove.ChangeClosed("closed"),
@@ -77,6 +89,7 @@ public class JobStateMachineTests
     {
         [("Queue", "Start")] = (Station.Spec, null, false),
         [("Queue", "Park:Blocker")] = (Station.Queue, ParkReason.Blocker, false),
+        [("Queue", "Park:Environment")] = (Station.Queue, ParkReason.Environment, false),
 
         [("Spec", "SpecReady")] = (Station.Build, null, false),
         [("Spec", "FailRound")] = (Station.Spec, null, false),
@@ -112,13 +125,54 @@ public class JobStateMachineTests
         [("DeliverOpenChange", "Park:Environment")] = (Station.Deliver, ParkReason.Environment, false),
         [("DeliverOpenChange", "ChangeMerged")] = (Station.Merged, null, false),
         [("DeliverOpenChange", "ChangeClosed")] = (Station.You, null, false),
+        [("DeliverOpenChange", "Resync")] = (Station.Deliver, null, false),
 
         [("DeliverOpenChange/Environment", "ChangeMerged")] = (Station.Merged, null, false),
+        [("DeliverOpenChange/Environment", "ChangeClosed")] = (Station.You, null, false),
         [("DeliverOpenChange/Environment", "TryAgain")] = (Station.Deliver, null, false),
 
+        [("DeliverPending", "ChangeOpened")] = (Station.Deliver, null, false),
+        [("DeliverPending", "FailRound")] = (Station.Build, null, false),
+        [("DeliverPending", "Park:Environment")] = (Station.Deliver, ParkReason.Environment, false),
+
+        [("DeliverPendingOpenChange", "ChangeOpened")] = (Station.Deliver, null, false),
+        [("DeliverPendingOpenChange", "FailRound")] = (Station.Build, null, false),
+        [("DeliverPendingOpenChange", "Park:Environment")] = (Station.Deliver, ParkReason.Environment, false),
+        [("DeliverPendingOpenChange", "ChangeMerged")] = (Station.Merged, null, false),
+        [("DeliverPendingOpenChange", "ChangeClosed")] = (Station.You, null, false),
+
+        [("BuildOpenChange", "BuildReady")] = (Station.Verify, null, false),
+        [("BuildOpenChange", "FailRound")] = (Station.Build, null, false),
+        [("BuildOpenChange", "Park:Question")] = (Station.Build, ParkReason.Question, false),
+        [("BuildOpenChange", "Park:Command")] = (Station.Build, ParkReason.Command, false),
+        [("BuildOpenChange", "Park:UsageLimit")] = (Station.Build, ParkReason.UsageLimit, false),
+        [("BuildOpenChange", "ChangeMerged")] = (Station.Merged, null, false),
+        [("BuildOpenChange", "ChangeClosed")] = (Station.You, null, false),
+
+        [("BuildOpenChange/Question", "Answer")] = (Station.Build, null, false),
+        [("BuildOpenChange/Question", "ChangeMerged")] = (Station.Merged, null, false),
+        [("BuildOpenChange/Question", "ChangeClosed")] = (Station.You, null, false),
+
+        [("VerifyOpenChange/Environment", "TryAgain")] = (Station.Verify, null, false),
+        [("VerifyOpenChange/Environment", "ChangeMerged")] = (Station.Merged, null, false),
+        [("VerifyOpenChange/Environment", "ChangeClosed")] = (Station.You, null, false),
+
+        [("ReviewOpenChange", "ReviewPassed")] = (Station.You, null, false),
+        [("ReviewOpenChange", "FailRound")] = (Station.Build, null, false),
+        [("ReviewOpenChange", "Park:UsageLimit")] = (Station.Review, ParkReason.UsageLimit, false),
+        [("ReviewOpenChange", "ChangeMerged")] = (Station.Merged, null, false),
+        [("ReviewOpenChange", "ChangeClosed")] = (Station.You, null, false),
+
+        [("YouOpenChange", "Approve")] = (Station.Deliver, null, false),
+        [("YouOpenChange", "Feedback")] = (Station.Build, null, false),
+        [("YouOpenChange", "ChangeMerged")] = (Station.Merged, null, false),
+        [("YouOpenChange", "ChangeClosed")] = (Station.You, null, false),
+
         [("Rejected", "Retry")] = (Station.Queue, null, false),
+        [("RejectedOpenChange", "Retry")] = (Station.Queue, null, false),
 
         [("Queue/Blocker", "BlockersDone")] = (Station.Queue, null, false),
+        [("Queue/Environment", "TryAgain")] = (Station.Queue, null, false),
         [("Spec/Question", "Answer")] = (Station.Spec, null, false),
         [("Spec/UsageLimit", "TryAgain")] = (Station.Spec, null, false),
         [("Spec/Environment", "TryAgain")] = (Station.Spec, null, false),
@@ -205,8 +259,8 @@ public class JobStateMachineTests
         JobRecord job = NewJob;
         JobMove[] moves =
         [
-            new JobMove.Start(Worktree),
-            new JobMove.SpecReady(Sonnet),
+            new JobMove.Start(Worktree, Target),
+            new JobMove.SpecReady(Sonnet, JobRisk.Medium),
             new JobMove.BuildReady(),
             new JobMove.VerifyPassed(),
             new JobMove.ReviewPassed(),
@@ -228,7 +282,7 @@ public class JobStateMachineTests
     [Fact]
     public void Apply_SpecReady_StartsRoundOneWithRoutedModel()
     {
-        JobRecord moved = _machine.Apply(States["Spec"], new JobMove.SpecReady(Opus));
+        JobRecord moved = _machine.Apply(States["Spec"], new JobMove.SpecReady(Opus, JobRisk.Medium));
 
         Assert.Equal(1, moved.Round);
         Assert.Equal(Opus, moved.RoutedBuilderModel);
@@ -237,9 +291,10 @@ public class JobStateMachineTests
     [Fact]
     public void Apply_Start_StoresTheWorktreeFolder()
     {
-        JobRecord moved = _machine.Apply(NewJob, new JobMove.Start(Worktree));
+        JobRecord moved = _machine.Apply(NewJob, new JobMove.Start(Worktree, Target));
 
         Assert.Equal(Worktree, moved.WorktreeFolder);
+        Assert.Equal(Target, moved.TargetBranch);
     }
 
     [Fact]
@@ -287,7 +342,7 @@ public class JobStateMachineTests
     {
         JobRecord failed = _machine.Apply(States["Spec"], new JobMove.FailRound("crash"));
 
-        JobRecord built = _machine.Apply(failed, new JobMove.SpecReady(Sonnet));
+        JobRecord built = _machine.Apply(failed, new JobMove.SpecReady(Sonnet, JobRisk.Medium));
 
         Assert.Equal(Station.Build, built.Station);
         Assert.Equal(2, built.Round);
@@ -299,7 +354,7 @@ public class JobStateMachineTests
     {
         JobRecord spent = States["Spec"] with { Round = JobStateMachine.DefaultMaxRounds };
 
-        JobRecord built = _machine.Apply(spent, new JobMove.SpecReady(Sonnet));
+        JobRecord built = _machine.Apply(spent, new JobMove.SpecReady(Sonnet, JobRisk.Medium));
 
         Assert.Equal(JobStateMachine.DefaultMaxRounds, built.Round);
         Assert.Equal(Station.You, _machine.Apply(built, new JobMove.FailRound("gate failed")).Station);
@@ -312,7 +367,7 @@ public class JobStateMachineTests
         job = _machine.Apply(job, new JobMove.FailRound("crash 1"));
         job = _machine.Apply(job, new JobMove.FailRound("crash 2"));
 
-        job = _machine.Apply(job, new JobMove.SpecReady(Sonnet));
+        job = _machine.Apply(job, new JobMove.SpecReady(Sonnet, JobRisk.Medium));
 
         Assert.Equal(3, job.Round);
         Assert.Equal(Sonnet, JobStateMachine.BuilderModel(job));
@@ -497,7 +552,7 @@ public class JobStateMachineTests
         JobRecord released = _machine.Apply(parked, new JobMove.BlockersDone());
 
         Assert.Equal(NewJob, released);
-        Assert.Equal(Station.Spec, _machine.Apply(released, new JobMove.Start(Worktree)).Station);
+        Assert.Equal(Station.Spec, _machine.Apply(released, new JobMove.Start(Worktree, Target)).Station);
     }
 
     [Fact]
@@ -512,7 +567,7 @@ public class JobStateMachineTests
     [Fact]
     public void Apply_Retry_RestartsTheRejectedJobFromQueue()
     {
-        JobRecord rejected = States["Rejected"] with { WorktreeFolder = Worktree, Round = 3, SpecRounds = 1, ChangeUrl = "https://host.test/change/1", ChangeNextStep = "Merge it" };
+        JobRecord rejected = States["Rejected"] with { WorktreeFolder = Worktree, TargetBranch = Target, DeniedCommands = ["ssh -V"], Round = 3, SpecRounds = 1, ChangeUrl = "https://host.test/change/1", ChangeNextStep = "Merge it" };
 
         JobRecord retried = _machine.Apply(rejected, new JobMove.Retry());
 
@@ -546,6 +601,54 @@ public class JobStateMachineTests
 
         Assert.Equal(Station.Build, moved.Station);
         Assert.Equal("https://host.test/change/1", moved.ChangeUrl);
+    }
+
+    [Fact]
+    public void Apply_ApproveAndResync_MarkTheDeliveryAsPendingUntilTheChangeOpens()
+    {
+        JobRecord approved = _machine.Apply(States["You"], new JobMove.Approve());
+        Assert.True(approved.IsDeliveryPending);
+
+        JobRecord opened = _machine.Apply(approved, new JobMove.ChangeOpened(ChangeUrl, "Merge it"));
+        Assert.False(opened.IsDeliveryPending);
+
+        JobRecord resync = _machine.Apply(opened, new JobMove.Resync());
+        Assert.True(resync.IsDeliveryPending);
+        Assert.Equal(ChangeUrl, resync.ChangeUrl);
+    }
+
+    [Theory]
+    [InlineData(1, Station.Build)]
+    [InlineData(JobStateMachine.DefaultMaxRounds, Station.You)]
+    public void Apply_FailRoundDuringDelivery_EndsThePendingDeliveryAndKeepsTheChange(int round, Station expected)
+    {
+        JobRecord moved = _machine.Apply(States["DeliverPendingOpenChange"] with { Round = round }, new JobMove.FailRound("gate failed"));
+
+        Assert.Equal(expected, moved.Station);
+        Assert.False(moved.IsDeliveryPending);
+        Assert.Equal(ChangeUrl, moved.ChangeUrl);
+    }
+
+    [Theory]
+    [InlineData("BuildOpenChange/Question")]
+    [InlineData("VerifyOpenChange/Environment")]
+    [InlineData("YouOpenChange")]
+    [InlineData("DeliverPendingOpenChange")]
+    public void Apply_ChangeClosedWithOpenChange_ReturnsToYouUnparkedAndForgetsTheChange(string state)
+    {
+        JobRecord moved = _machine.Apply(States[state], new JobMove.ChangeClosed("closed without a merge"));
+
+        Assert.Equal(Station.You, moved.Station);
+        Assert.Null(moved.ParkedFor);
+        Assert.False(moved.IsDeliveryPending);
+        Assert.Null(moved.ChangeUrl);
+        Assert.Equal("closed without a merge", moved.Reason);
+    }
+
+    [Fact]
+    public void Apply_RejectWithOpenChange_IsRefused()
+    {
+        Assert.Throws<IllegalJobMoveException>(() => _machine.Apply(States["YouOpenChange"], new JobMove.Reject()));
     }
 
     [Fact]

@@ -1,6 +1,6 @@
 namespace Factory.Engine.Jobs;
 
-/// <summary>The engine's record of one ticket. Only <see cref="JobStateMachine"/> produces a new state from an existing one.</summary>
+/// <summary>The engine's record of one ticket. Only <see cref="JobStateMachine"/> produces a new state from an existing one. It holds no ticket text, because agents read this file: the title stays on the first quoted line of <c>ticket.md</c>.</summary>
 public sealed record JobRecord
 {
     public required string Id { get; init; }
@@ -8,8 +8,6 @@ public sealed record JobRecord
     public required string TicketId { get; init; }
 
     public required string TicketUrl { get; init; }
-
-    public required string Title { get; init; }
 
     public Station Station { get; init; } = Station.Queue;
 
@@ -22,6 +20,9 @@ public sealed record JobRecord
     /// <summary>The job's worktree, which the client's prepare script created. Null until the job starts.</summary>
     public string? WorktreeFolder { get; init; }
 
+    /// <summary>The git reference the job's change targets, as the client's prepare script named it. Null until the job starts. The engine reads the job's diff against it.</summary>
+    public string? TargetBranch { get; init; }
+
     /// <summary>The current round in this budget, counted from 1. At Spec it counts the spec writer's failed runs, so it stays 0 on a clean spec.</summary>
     public int Round { get; init; }
 
@@ -31,8 +32,17 @@ public sealed record JobRecord
     /// <summary>The model the job's risk routes the builder to. Read the model of a round from <see cref="JobStateMachine.BuilderModel"/>.</summary>
     public string? RoutedBuilderModel { get; init; }
 
+    /// <summary>The risk the spec writer rated, which routes the reviewer and verifier models. Null until the spec is ready. It survives a restart and a Feedback round.</summary>
+    public JobRisk? Risk { get; init; }
+
+    /// <summary>Each command the job's runs were denied, once. <c>runs.jsonl</c> holds them per run.</summary>
+    public IReadOnlyList<string> DeniedCommands { get; init; } = [];
+
     /// <summary>True after Reject. The job stays off the board's stations until Retry.</summary>
     public bool IsRejected { get; init; }
+
+    /// <summary>True from Approve or Resync until the deliver script opened or updated the change, or the delivery failed its round. A restart continues a pending delivery.</summary>
+    public bool IsDeliveryPending { get; init; }
 
     /// <summary>The address of the open change, otherwise null.</summary>
     public string? ChangeUrl { get; init; }

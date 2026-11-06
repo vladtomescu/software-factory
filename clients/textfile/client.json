@@ -1,0 +1,73 @@
+{
+  "rootFolder": ".",
+  "port": 5199,
+  "concurrency": 1,
+  "rounds": 3,
+  "timeLimits": {
+    "spec-writer": 10,
+    "builder": 15,
+    "verifier": 10,
+    "reviewer-code": 10,
+    "reviewer-security": 10,
+    "summary-writer": 5,
+    "findings-writer": 5
+  },
+  "models": {
+    "spec-writer": "sonnet",
+    "builder": { "low": "sonnet", "medium": "sonnet", "high": "sonnet" },
+    "verifier": "sonnet",
+    "reviewer-code": { "low": "sonnet", "medium": "sonnet", "high": "sonnet" },
+    "reviewer-security": "sonnet",
+    "summary-writer": "sonnet",
+    "findings-writer": "sonnet"
+  },
+  "allowLists": {
+    "spec-writer": [
+      "Read",
+      "Write({jobFolder}/spec.md)"
+    ],
+    "builder": [
+      "Read",
+      "Write({worktree}/**)",
+      "Edit({worktree}/**)",
+      "Write({jobFolder}/build.md)",
+      "Bash({worktree}/tests/check.sh)"
+    ],
+    "verifier": [
+      "Read",
+      "Write({jobFolder}/round-*/verify.md)",
+      "Bash({worktree}/tests/check.sh)"
+    ],
+    "reviewer-code": [
+      "Read",
+      "Write({jobFolder}/round-*/review-code.md)",
+      "Bash(git -C {worktree} status --porcelain)",
+      "Bash(git -C {worktree} diff HEAD)",
+      "Bash(git -C {worktree} log --oneline -5)",
+      "Bash(git -C {worktree} show:*)"
+    ],
+    "reviewer-security": [
+      "Read",
+      "Write({jobFolder}/round-*/review-security.md)",
+      "Bash(git -C {worktree} status --porcelain)",
+      "Bash(git -C {worktree} diff HEAD)",
+      "Bash(git -C {worktree} log --oneline -5)",
+      "Bash(git -C {worktree} show:*)"
+    ],
+    "summary-writer": [
+      "Read",
+      "Write({jobFolder}/summary.md)",
+      "Write({jobFolder}/delivery.json)",
+      "Bash(git -C {worktree} status --porcelain)",
+      "Bash(git -C {worktree} diff HEAD)"
+    ],
+    "findings-writer": [
+      "Read",
+      "Write({jobFolder}/findings.md)",
+      "Write(knowledge/**)"
+    ]
+  },
+  "protectedPaths": [".git/", "tests/"],
+  "repoTargets": { "scratch": "main" },
+  "displayNames": { "ticket": "ticket", "change": "change" }
+}

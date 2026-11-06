@@ -48,6 +48,9 @@ public sealed record ClientConfig
 {
     public const string ConfigFileName = "client.json";
     public const string ScriptsFolderName = "scripts";
+    public const double DefaultScriptTimeLimitMinutes = 60;
+
+    private const string ScriptTimeLimitField = "scriptTimeLimitMinutes";
 
     /// <summary>The six scripts every client provides.</summary>
     public static readonly IReadOnlyList<string> RequiredScripts =
@@ -104,6 +107,9 @@ public sealed record ClientConfig
 
     /// <summary>Minutes per agent role.</summary>
     public IReadOnlyDictionary<string, int> TimeLimits { get; init; } = new Dictionary<string, int>();
+
+    /// <summary>The minutes any one client script may run. Optional in <c>client.json</c>.</summary>
+    public double ScriptTimeLimitMinutes { get; init; } = DefaultScriptTimeLimitMinutes;
 
     /// <summary>Model per agent role and job risk.</summary>
     public IReadOnlyDictionary<string, RoleModel> Models { get; init; } = new Dictionary<string, RoleModel>();
@@ -202,6 +208,10 @@ public sealed record ClientConfig
         RequirePositive(root, "port");
         RequirePositive(root, "concurrency");
         RequirePositive(root, "rounds");
+        if (root[ScriptTimeLimitField] is not null && !(root[ScriptTimeLimitField] is JsonValue limit && limit.TryGetValue(out double minutes) && minutes > 0))
+        {
+            throw new ClientConfigException($"Client config field '{ScriptTimeLimitField}' must be a number above 0.");
+        }
 
         ValidateItems(root, "panels", RequiredPanelFields);
         ValidateItems(root, "jobActions", RequiredActionFields);

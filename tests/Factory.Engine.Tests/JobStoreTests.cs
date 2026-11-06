@@ -17,7 +17,7 @@ public sealed class JobStoreTests : IDisposable
 
     private static JobRecord NewJob(string id, Station station = Station.Queue)
     {
-        return new JobRecord { Id = id, TicketId = "t-" + id, TicketUrl = "https://tracker.test/" + id, Title = "Title " + id, Station = station };
+        return new JobRecord { Id = id, TicketId = "t-" + id, TicketUrl = "https://tracker.test/" + id, Station = station };
     }
 
     [Fact]

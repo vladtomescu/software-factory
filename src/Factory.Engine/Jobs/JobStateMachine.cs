@@ -8,9 +8,10 @@ public abstract record JobMove
     }
 
     /// <summary>The client's prepare script created the job's worktree, so the spec can start.</summary>
-    public sealed record Start(string WorktreeFolder) : JobMove;
+    public sealed record Start(string WorktreeFolder, string TargetBranch) : JobMove;
 
-    public sealed record SpecReady(string BuilderModel) : JobMove;
+    /// <summary>The spec writer finished. The risk it rated and the builder model that risk routes to stay on the job.</summary>
+    public sealed record SpecReady(string BuilderModel, JobRisk Risk) : JobMove;
 
     public sealed record BuildReady : JobMove;
 
@@ -28,6 +29,9 @@ public abstract record JobMove
     public sealed record Reject : JobMove;
 
     public sealed record Retry : JobMove;
+
+    /// <summary>He asks to bring the moved target branch into the open change and push it.</summary>
+    public sealed record Resync : JobMove;
 
     /// <summary>The deliver script opened or updated the change.</summary>
     public sealed record ChangeOpened(string Url, string NextStep) : JobMove;
@@ -73,20 +77,21 @@ public sealed class JobStateMachine
     {
         JobRecord? moved = move switch
         {
-            JobMove.Start start when IsActiveAt(job, Station.Queue) => Enter(job, Station.Spec) with { WorktreeFolder = start.WorktreeFolder },
-            JobMove.SpecReady ready when IsActiveAt(job, Station.Spec) => Enter(job, Station.Build) with { Round = Math.Min(job.Round + 1, _maxRounds), SpecRounds = job.Round, RoutedBuilderModel = ready.BuilderModel },
+            JobMove.Start start when IsActiveAt(job, Station.Queue) => Enter(job, Station.Spec) with { WorktreeFolder = start.WorktreeFolder, TargetBranch = start.TargetBranch },
+            JobMove.SpecReady ready when IsActiveAt(job, Station.Spec) => Enter(job, Station.Build) with { Round = Math.Min(job.Round + 1, _maxRounds), SpecRounds = job.Round, RoutedBuilderModel = ready.BuilderModel, Risk = ready.Risk },
             JobMove.BuildReady when IsActiveAt(job, Station.Build) => Enter(job, Station.Verify),
             JobMove.VerifyPassed when IsActiveAt(job, Station.Verify) => Enter(job, Station.Review),
             JobMove.ReviewPassed when IsActiveAt(job, Station.Review) => Enter(job, Station.You),
             JobMove.FailRound failed when IsActiveAt(job, Station.Spec) => FailSpec(job, failed.Reason),
             JobMove.FailRound failed when IsActive(job) && job.Station is Station.Build or Station.Verify or Station.Review or Station.Deliver => FailRound(job, failed.Reason),
-            JobMove.Approve when IsActiveAt(job, Station.You) => Enter(job, Station.Deliver),
+            JobMove.Approve when IsActiveAt(job, Station.You) => Enter(job, Station.Deliver) with { IsDeliveryPending = true },
             JobMove.Feedback when IsActiveAt(job, Station.You) => Enter(job, Station.Build) with { Round = 1, SpecRounds = 0 },
-            JobMove.Reject when IsActiveAt(job, Station.You) => job with { IsRejected = true, Reason = null },
+            JobMove.Reject when IsActiveAt(job, Station.You) && job.ChangeUrl is null => job with { IsRejected = true, Reason = null },
             JobMove.Retry when job.IsRejected => Restart(job),
-            JobMove.ChangeOpened opened when IsActiveAt(job, Station.Deliver) => job with { ChangeUrl = opened.Url, ChangeNextStep = opened.NextStep, Reason = null },
-            JobMove.ChangeMerged when HasOpenChangeAtDeliver(job) => Enter(job, Station.Merged) with { ParkedFor = null },
-            JobMove.ChangeClosed closed when IsActiveAt(job, Station.Deliver) && job.ChangeUrl is not null => job with { Station = Station.You, Reason = closed.Reason, ChangeUrl = null, ChangeNextStep = null },
+            JobMove.Resync when IsActiveAt(job, Station.Deliver) && job.ChangeUrl is not null && !job.IsDeliveryPending => job with { IsDeliveryPending = true, Reason = null },
+            JobMove.ChangeOpened opened when IsActiveAt(job, Station.Deliver) => job with { ChangeUrl = opened.Url, ChangeNextStep = opened.NextStep, IsDeliveryPending = false, Reason = null },
+            JobMove.ChangeMerged when HasOpenChange(job) => Enter(job, Station.Merged) with { ParkedFor = null, IsDeliveryPending = false },
+            JobMove.ChangeClosed closed when HasOpenChange(job) => job with { Station = Station.You, ParkedFor = null, IsDeliveryPending = false, Reason = closed.Reason, ChangeUrl = null, ChangeNextStep = null },
             JobMove.Park park when CanPark(job, park.For) => job with { ParkedFor = park.For, Reason = park.Reason },
             JobMove.BlockersDone when job.ParkedFor is ParkReason.Blocker => Unpark(job),
             JobMove.Answer when job.ParkedFor is ParkReason.Question or ParkReason.Command => Unpark(job),
@@ -95,6 +100,12 @@ public sealed class JobStateMachine
         };
 
         return moved ?? throw new IllegalJobMoveException(job, move);
+    }
+
+    /// <summary>Returns the job with the denied commands added, each one once. Denials change no station, so this is no move.</summary>
+    public static JobRecord RecordDenied(JobRecord job, IEnumerable<string> commands)
+    {
+        return job with { DeniedCommands = [.. job.DeniedCommands.Union(commands)] };
     }
 
     /// <summary>Returns the model for the job's current round: a job routed to sonnet steps up to opus after two failed builder rounds in this budget. Rounds the spec writer used do not count.</summary>
@@ -107,11 +118,17 @@ public sealed class JobStateMachine
         return routedModel == SonnetModel && failedBuilderRounds >= FailedRoundsBeforeOpus ? OpusModel : routedModel;
     }
 
+    /// <summary>Tells whether the job holds a change that he can still merge or close in the code host. A pushed change stays open while the job builds again, parks or waits at You, so a merge or a close counts at each of those states.</summary>
+    public static bool HasOpenChange(JobRecord job)
+    {
+        return job is { ChangeUrl: not null, IsRejected: false, Station: Station.Build or Station.Verify or Station.Review or Station.You or Station.Deliver };
+    }
+
     private JobRecord FailRound(JobRecord job, string reason)
     {
         return job.Round >= _maxRounds
-            ? job with { Station = Station.You, Reason = reason }
-            : job with { Station = Station.Build, Round = job.Round + 1, Reason = reason };
+            ? job with { Station = Station.You, IsDeliveryPending = false, Reason = reason }
+            : job with { Station = Station.Build, Round = job.Round + 1, IsDeliveryPending = false, Reason = reason };
     }
 
     /// <summary>A failed spec writer run uses a round. At the limit the job parks for his answer, because no build exists that could go to You.</summary>
@@ -136,7 +153,7 @@ public sealed class JobStateMachine
 
     private static JobRecord Restart(JobRecord job)
     {
-        return job with { Station = Station.Queue, IsRejected = false, WorktreeFolder = null, Round = 0, SpecRounds = 0, RoutedBuilderModel = null, ChangeUrl = null, ChangeNextStep = null, Reason = null };
+        return job with { Station = Station.Queue, IsRejected = false, WorktreeFolder = null, TargetBranch = null, DeniedCommands = [], Round = 0, SpecRounds = 0, RoutedBuilderModel = null, Risk = null, ChangeUrl = null, ChangeNextStep = null, Reason = null };
     }
 
     private static bool IsActive(JobRecord job)
@@ -149,12 +166,6 @@ public sealed class JobStateMachine
         return IsActive(job) && job.Station == station;
     }
 
-    /// <summary>A merge counts also while the job parks for an environment failure: he merges in the code host, whatever the engine's state.</summary>
-    private static bool HasOpenChangeAtDeliver(JobRecord job)
-    {
-        return job.Station == Station.Deliver && !job.IsRejected && job.ChangeUrl is not null && job.ParkedFor is null or ParkReason.Environment;
-    }
-
     private static bool CanPark(JobRecord job, ParkReason reason)
     {
         return IsActive(job) && (reason, job.Station) is
@@ -162,6 +173,6 @@ public sealed class JobStateMachine
             or (ParkReason.Question, Station.Spec or Station.Build)
             or (ParkReason.Command, Station.Build)
             or (ParkReason.UsageLimit, Station.Spec or Station.Build or Station.Verify or Station.Review)
-            or (ParkReason.Environment, Station.Spec or Station.Verify or Station.Deliver);
+            or (ParkReason.Environment, Station.Queue or Station.Spec or Station.Verify or Station.Deliver);
     }
 }

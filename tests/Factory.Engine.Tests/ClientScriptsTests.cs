@@ -530,6 +530,40 @@ public sealed class ClientScriptsTests : IDisposable
         await TestProcesses.AssertEndsAsync(grandchildId);
     }
 
+    [Fact]
+    public async Task ChecksAsync_ScriptPassesItsTimeLimit_KillsItAndItsChildAndReportsAnEnvironmentFailure()
+    {
+        string childPid = Path.Combine(_jobFolder, "child.pid");
+        WriteChecksScript(StartStubLine(["--sleep"]) + WritePidLine("$child.Id", childPid) + "Start-Sleep -Seconds 40\nexit 0\n");
+        EditConfig(root => root["scriptTimeLimitMinutes"] = 0.1);
+
+        ScriptResult result = await LoadScripts().ChecksAsync(_jobFolder).WaitAsync(TestProcesses.Bound);
+
+        Assert.Equal(ScriptOutcome.EnvironmentFailure, result.Outcome);
+        Assert.Contains("checks.ps1", result.Stderr);
+        Assert.Contains("time limit", result.Stderr);
+        await TestProcesses.AssertEndsAsync(await TestProcesses.WaitForPidAsync(childPid));
+    }
+
+    [Fact]
+    public void Load_NoScriptTimeLimit_UsesSixtyMinutes()
+    {
+        Assert.Equal(60, ClientConfig.Load(_clientFolder).ScriptTimeLimitMinutes);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-5")]
+    [InlineData("\"soon\"")]
+    public void Load_BadScriptTimeLimit_NamesTheField(string value)
+    {
+        EditConfig(root => root["scriptTimeLimitMinutes"] = JsonNode.Parse(value));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'scriptTimeLimitMinutes'", ex.Message);
+    }
+
     /// <summary>The child of a packaged pwsh leaves the job object, so this and the next test need an unpackaged pwsh on the machine's path.</summary>
     [Fact]
     public async Task ChecksAsync_PwshByName_RunsAnUnpackagedCopy()
