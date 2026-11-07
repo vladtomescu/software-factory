@@ -15,6 +15,12 @@ public sealed class JobActionRefusedException(string message) : InvalidOperation
 public sealed class DeliveryService
 {
     public const string FeedbackFileName = "feedback.md";
+
+    /// <summary>Holds the images of his feedback. The name starts like the numbered feedback folders, but it holds no old evidence.</summary>
+    public const string FeedbackImagesFolderName = "feedback-images";
+
+    public const int MaxFeedbackImages = 10;
+    public const int MaxFeedbackImageBytes = 10 * BytesPerMegabyte;
     public const string FindingsFileName = "findings.md";
     public const string FindingsWriterRole = "findings-writer";
 
@@ -30,9 +36,13 @@ public sealed class DeliveryService
     private const string MergedState = "merged";
     private const string ClosedState = "closed";
     private const string OpenState = "open";
+    private const int BytesPerMegabyte = 1024 * 1024;
 
     /// <summary>What a restarted job keeps. Everything else belongs to the earlier attempt.</summary>
     private static readonly string[] FilesKeptOnRetry = [JobStore.JobFileName, JobStore.TicketFileName, StationRunner.RunsFileName];
+
+    private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    private static readonly byte[] JpegSignature = [0xFF, 0xD8, 0xFF];
 
     private readonly JobStore _store;
     private readonly JobStateMachine _machine;
@@ -55,7 +65,7 @@ public sealed class DeliveryService
     /// <param name="changeState">Calls the client's change-state script. Pass <c>ClientScripts.ChangeStateAsync</c>.</param>
     /// <param name="cleanup">Calls the client's cleanup script. Pass <c>ClientScripts.CleanupAsync</c>.</param>
     /// <param name="releaseBlockedJobs">Asks the tickets again, so a job that waited on the merged ticket starts now. Pass <c>QueueService.PollAsync</c>.</param>
-    /// <param name="stopJobActions">Stops the client job actions of a job that left You. Pass <c>JobActionService.StopAfterLeavingYouAsync</c>.</param>
+    /// <param name="stopJobActions">Stops the client job actions of a job that moved on. Pass <c>JobActionService.StopIfJobMovedOnAsync</c>.</param>
     public DeliveryService(
         JobStore store,
         JobStateMachine machine,
@@ -113,15 +123,27 @@ public sealed class DeliveryService
         }
     }
 
-    /// <summary>Stores his feedback for the builder and returns the job to Build with a fresh round budget. The round folders of the earlier budget move to a <c>feedback-n</c> folder, so their evidence cannot pass for the new rounds'.</summary>
+    /// <summary>Stores his feedback and its images for the builder and returns the job to Build with a fresh round budget. The round folders of the earlier budget move to a <c>feedback-n</c> folder, so their evidence cannot pass for the new rounds'. The images stay where they are, because <c>feedback.md</c> keeps listing them.</summary>
+    /// <param name="jobId">The job.</param>
+    /// <param name="feedback">His text. It may stay blank when images come with it.</param>
+    /// <param name="images">The content of each image he pasted.</param>
     /// <exception cref="IllegalJobMoveException">The job does not wait at You.</exception>
-    public JobRecord Feedback(string jobId, string feedback)
+    /// <exception cref="JobActionRefusedException">An image is no PNG or JPEG file, or the images break a limit. Nothing is stored, and the job stays at You.</exception>
+    public JobRecord Feedback(string jobId, string? feedback, IReadOnlyList<byte[]>? images = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(feedback);
+        images ??= [];
+        if (images.Count == 0)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(feedback);
+        }
+
+        string[] extensions = CheckImages(images);
         lock (_moveLock)
         {
             JobRecord moved = _machine.Apply(LoadJob(jobId), new JobMove.Feedback());
-            File.AppendAllText(Path.Combine(_store.GetJobFolder(jobId), FeedbackFileName), $"## Feedback at {DateTimeOffset.UtcNow:u}\n\n{feedback.Trim()}\n\n", new UTF8Encoding(false));
+            string jobFolder = _store.GetJobFolder(jobId);
+            List<string> imagePaths = StoreImages(jobFolder, images, extensions);
+            File.AppendAllText(Path.Combine(jobFolder, FeedbackFileName), FormatFeedback(feedback, imagePaths), new UTF8Encoding(false));
             ArchiveRounds(jobId);
             _store.Save(moved);
 
@@ -491,6 +513,77 @@ public sealed class DeliveryService
         return new ChangeReading(state, targetMoved, null);
     }
 
+    /// <summary>Checks every image before anything is stored, and returns the file extension of each.</summary>
+    private static string[] CheckImages(IReadOnlyList<byte[]> images)
+    {
+        if (images.Count > MaxFeedbackImages)
+        {
+            throw new JobActionRefusedException($"Feedback takes at most {MaxFeedbackImages} images, and this one holds {images.Count}. Remove some and send it again.");
+        }
+
+        string[] extensions = new string[images.Count];
+        for (int index = 0; index < images.Count; index++)
+        {
+            if (images[index].Length > MaxFeedbackImageBytes)
+            {
+                throw new JobActionRefusedException($"Image {index + 1} holds {images[index].Length} bytes, and feedback takes at most {MaxFeedbackImageBytes / BytesPerMegabyte} MB per image. Remove it and send the feedback again.");
+            }
+
+            extensions[index] = ImageExtension(images[index]) ?? throw new JobActionRefusedException($"Image {index + 1} is no PNG or JPEG file, and feedback takes only those two types. Remove it and send the feedback again.");
+        }
+
+        return extensions;
+    }
+
+    private static string? ImageExtension(byte[] image)
+    {
+        if (image.AsSpan().StartsWith(PngSignature))
+        {
+            return ".png";
+        }
+
+        return image.AsSpan().StartsWith(JpegSignature) ? ".jpg" : null;
+    }
+
+    /// <summary>Stores each image under a generated name, and returns the absolute paths in the same order.</summary>
+    private static List<string> StoreImages(string jobFolder, IReadOnlyList<byte[]> images, string[] extensions)
+    {
+        List<string> paths = [];
+        if (images.Count == 0)
+        {
+            return paths;
+        }
+
+        string folder = Path.GetFullPath(Path.Combine(jobFolder, FeedbackImagesFolderName));
+        Directory.CreateDirectory(folder);
+        for (int index = 0; index < images.Count; index++)
+        {
+            string path = Path.Combine(folder, $"image-{Guid.NewGuid():N}{extensions[index]}");
+            File.WriteAllBytes(path, images[index]);
+            paths.Add(path);
+        }
+
+        return paths;
+    }
+
+    private static string FormatFeedback(string? feedback, List<string> imagePaths)
+    {
+        StringBuilder text = new($"## Feedback at {DateTimeOffset.UtcNow:u}\n\n");
+        if (!string.IsNullOrWhiteSpace(feedback))
+        {
+            text.Append($"{feedback.Trim()}\n\n");
+        }
+
+        if (imagePaths.Count > 0)
+        {
+            text.Append("Images:\n");
+            imagePaths.ForEach(path => text.Append($"- {path}\n"));
+            text.Append('\n');
+        }
+
+        return text.ToString();
+    }
+
     private void ArchiveRounds(string jobId)
     {
         string jobFolder = _store.GetJobFolder(jobId);
@@ -500,8 +593,8 @@ public sealed class DeliveryService
             return;
         }
 
-        string[] earlier = Directory.GetDirectories(jobFolder, FeedbackFolderPrefix + "*");
-        string archive = Path.Combine(jobFolder, FeedbackFolderPrefix + (earlier.Length + 1));
+        int earlier = Directory.GetDirectories(jobFolder, FeedbackFolderPrefix + "*").Count(folder => int.TryParse(Path.GetFileName(folder).AsSpan(FeedbackFolderPrefix.Length), out _));
+        string archive = Path.Combine(jobFolder, FeedbackFolderPrefix + (earlier + 1));
         Directory.CreateDirectory(archive);
         foreach (string round in rounds)
         {

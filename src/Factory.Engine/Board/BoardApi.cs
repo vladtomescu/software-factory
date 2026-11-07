@@ -2,6 +2,7 @@ using System.Text.Json;
 using Factory.Engine.Clients;
 using Factory.Engine.Jobs;
 using Factory.Engine.Orchestration;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Factory.Engine.Board;
 
@@ -57,12 +58,18 @@ public sealed record StartRequest(string? Url);
 
 public sealed record TextRequest(string? Text);
 
+/// <summary>His feedback. Each entry of <see cref="Images"/> holds the content of one image as base64 text.</summary>
+public sealed record FeedbackRequest(string? Text, IReadOnlyList<string?>? Images);
+
 /// <summary>The board's HTTP routes. Every refusal of a job action, which derives from <see cref="InvalidOperationException"/>, answers 409 with its message. A route that needs the host works with no running loop, because it only moves job files and the loop picks the job up on its next tick.</summary>
 public static class BoardApi
 {
     private const string QuotePrefix = "> ";
     private static readonly string[] EvidenceFolderPrefixes = ["round-", "feedback-", "retry-"];
     private const int MaxEvidenceDepth = 4;
+
+    /// <summary>Lets the most images the engine accepts reach its own checks, which answer with a clear message. Base64 text is four thirds the size of its content, and the rest is room for the text.</summary>
+    private const long MaxFeedbackBodyBytes = (long)DeliveryService.MaxFeedbackImages * DeliveryService.MaxFeedbackImageBytes * 4 / 3 + 1024 * 1024;
 
     /// <summary>Maps the routes of the board. <see cref="FactoryHost"/> and <see cref="ClientConfig"/> come from the container.</summary>
     public static IEndpointRouteBuilder MapBoardApi(this IEndpointRouteBuilder app)
@@ -90,9 +97,7 @@ public static class BoardApi
         api.MapPost("/tickets/start", StartTicket);
         api.MapPost("/jobs/{id}/start", StartPendingTicket);
         api.MapPost("/jobs/{id}/approve", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.Approve(job.Id)));
-        api.MapPost("/jobs/{id}/feedback", (string id, TextRequest? body, FactoryHost factory) => string.IsNullOrWhiteSpace(body?.Text)
-            ? Results.BadRequest(new ErrorBody("Feedback needs text."))
-            : Act(factory, id, job => factory.Delivery.Feedback(job.Id, body.Text)));
+        api.MapPost("/jobs/{id}/feedback", Feedback).WithMetadata(new RequestSizeLimitAttribute(MaxFeedbackBodyBytes));
         api.MapPost("/jobs/{id}/answer", (string id, TextRequest? body, FactoryHost factory) => string.IsNullOrWhiteSpace(body?.Text)
             ? Results.BadRequest(new ErrorBody("An answer needs text."))
             : Act(factory, id, job => factory.Stations.Answer(job.Id, body.Text)));
@@ -219,6 +224,30 @@ public static class BoardApi
             : Results.NotFound(new ErrorBody($"No panel '{name}'."));
     }
 
+    private static IResult Feedback(string id, FeedbackRequest? body, FactoryHost factory)
+    {
+        IReadOnlyList<string?> encodedImages = body?.Images ?? [];
+        if (string.IsNullOrWhiteSpace(body?.Text) && encodedImages.Count == 0)
+        {
+            return Results.BadRequest(new ErrorBody("Feedback needs text or an image."));
+        }
+
+        List<byte[]> images = [];
+        foreach (string? encoded in encodedImages)
+        {
+            try
+            {
+                images.Add(Convert.FromBase64String(encoded ?? string.Empty));
+            }
+            catch (FormatException)
+            {
+                return Results.BadRequest(new ErrorBody($"Image {images.Count + 1} is not valid base64 text."));
+            }
+        }
+
+        return Act(factory, id, job => factory.Delivery.Feedback(job.Id, body?.Text, images));
+    }
+
     private static async Task<IResult> RunJobActionAsync(FactoryHost factory, ClientConfig config, string id, string name, bool start, CancellationToken cancellationToken)
     {
         JobRecord? job = Find(factory, id);
@@ -337,7 +366,7 @@ public static class BoardApi
         }
     }
 
-    /// <summary>The files of the job folder the board may show: its top-level files, and the files inside the round, feedback and retry folders. Other folders, such as a worktree, stay out, and so do <c>job.json</c>, temp files, the agents' system prompts and the job action markers.</summary>
+    /// <summary>The files of the job folder the board may show: its top-level files, and the files inside the round, feedback and retry folders. Other folders, such as a worktree, stay out, and so do feedback images, which the page would read as text, <c>job.json</c>, temp files, the agents' system prompts and the job action markers.</summary>
     private static List<JobFile> ListFiles(string jobFolder)
     {
         List<JobFile> files = [];
@@ -371,7 +400,7 @@ public static class BoardApi
         foreach (string subfolder in Directory.EnumerateDirectories(folder).Order(StringComparer.Ordinal))
         {
             string folderName = Path.GetFileName(subfolder);
-            if (EvidenceFolderPrefixes.Any(prefix => folderName.StartsWith(prefix, StringComparison.Ordinal)))
+            if (folderName != DeliveryService.FeedbackImagesFolderName && EvidenceFolderPrefixes.Any(prefix => folderName.StartsWith(prefix, StringComparison.Ordinal)))
             {
                 CollectFiles(subfolder, $"{relative}{folderName}/", depth + 1, files);
             }

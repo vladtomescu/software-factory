@@ -511,6 +511,7 @@ public sealed class StationRunner
             AllowList = _config.AllowLists[role],
             DenyRules = _config.DenyRules,
             TimeLimit = TimeSpan.FromMinutes(_config.TimeLimits[role]),
+            TaskNote = BuildTaskNote(role, job),
         };
 
         RunResult result = await _runner.RunAsync(request, cancellationToken);
@@ -519,6 +520,15 @@ public sealed class StationRunner
         bool wroteOutput = File.GetLastWriteTimeUtc(outputFile) != writtenBefore;
 
         return new AgentRun(result, wroteOutput ? await File.ReadAllTextAsync(outputFile, cancellationToken) : string.Empty);
+    }
+
+    private string? BuildTaskNote(string role, JobRecord job)
+    {
+        string feedbackFile = Path.Combine(_store.GetJobFolder(job.Id), DeliveryService.FeedbackFileName);
+
+        return role == ModelRouter.BuilderRole && File.Exists(feedbackFile)
+            ? $"A person's feedback waits in {feedbackFile}. Read it first, and answer each point in this round's Log entry."
+            : null;
     }
 
     private JobRecord KeepDeniedCommands(JobRecord job, IEnumerable<RunResult> results)

@@ -25,8 +25,8 @@ public enum DeliverStep
     Publish,
 }
 
-/// <summary>The result of one script call. <see cref="Json"/> is the parsed stdout, or null when stdout is empty, not JSON or not UTF-8; <see cref="JsonError"/> then names the problem.</summary>
-public sealed record ScriptResult(int ExitCode, ScriptOutcome Outcome, string Stdout, string Stderr, JsonElement? Json, string? JsonError);
+/// <summary>The result of one script call. <see cref="Json"/> is the parsed stdout, or null when stdout is empty, not JSON or not UTF-8; <see cref="JsonError"/> then names the problem. <see cref="WasKilled"/> is true when the time limit ended the script, so no cleanup inside the script ran.</summary>
+public sealed record ScriptResult(int ExitCode, ScriptOutcome Outcome, string Stdout, string Stderr, JsonElement? Json, string? JsonError, bool WasKilled = false);
 
 /// <summary>Calls the client scripts with <c>pwsh -NoProfile -File</c>. Scripts print JSON on stdout and errors on stderr, and each sets <c>[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)</c> first, because pwsh otherwise writes redirected output in the console code page. A script that does not start, or that passes the client's script time limit, returns <see cref="ScriptOutcome.EnvironmentFailure"/>.</summary>
 public sealed class ClientScripts
@@ -130,7 +130,7 @@ public sealed class ClientScripts
             cancellationToken.ThrowIfCancellationRequested();
             string message = $"The script {Path.GetFileName(scriptPath)} passed its time limit of {_config.ScriptTimeLimitMinutes:0.##} minutes and was ended with its child processes.";
 
-            return new ScriptResult(NoExitCode, ScriptOutcome.EnvironmentFailure, string.Empty, message, null, null);
+            return new ScriptResult(NoExitCode, ScriptOutcome.EnvironmentFailure, string.Empty, message, null, null, WasKilled: true);
         }
 
         return BuildResult(child);

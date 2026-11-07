@@ -589,9 +589,24 @@ public sealed class ClientScriptsTests : IDisposable
         ScriptResult result = await LoadScripts().ChecksAsync(_jobFolder).WaitAsync(TestProcesses.Bound);
 
         Assert.Equal(ScriptOutcome.EnvironmentFailure, result.Outcome);
+        Assert.True(result.WasKilled);
         Assert.Contains("checks.ps1", result.Stderr);
         Assert.Contains("time limit", result.Stderr);
         await TestProcesses.AssertEndsAsync(await TestProcesses.WaitForPidAsync(childPid));
+    }
+
+    [Theory]
+    [InlineData(0, ScriptOutcome.Success)]
+    [InlineData(1, ScriptOutcome.Failure)]
+    [InlineData(2, ScriptOutcome.EnvironmentFailure)]
+    public async Task ChecksAsync_ScriptEndsByItself_IsNotKilled(int exitCode, ScriptOutcome outcome)
+    {
+        WriteChecksScript($"exit {exitCode}\n");
+
+        ScriptResult result = await LoadScripts().ChecksAsync(_jobFolder).WaitAsync(TestProcesses.Bound);
+
+        Assert.Equal(outcome, result.Outcome);
+        Assert.False(result.WasKilled);
     }
 
     [Fact]

@@ -106,6 +106,25 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task RunAsync_TaskNote_ReachesThePromptArgument()
+    {
+        AgentRunRequest request = CreateRequest() with { TaskNote = "Read the note first." };
+
+        await CreateRunner().RunAsync(request);
+
+        string prompt = ReadArguments(ReadCapture())[1];
+        Assert.EndsWith(" Read the note first.", prompt);
+    }
+
+    [Fact]
+    public async Task RunAsync_NoTaskNote_LeavesThePromptUnchanged()
+    {
+        await CreateRunner().RunAsync(CreateRequest());
+
+        Assert.Equal($"Do the work your role prompt describes. Job folder: {_jobFolder}. Worktree: {_worktree}.", ReadArguments(ReadCapture())[1]);
+    }
+
+    [Fact]
     public async Task RunAsync_Always_ClosesStdin()
     {
         await CreateRunner().RunAsync(CreateRequest());

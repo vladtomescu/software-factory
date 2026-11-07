@@ -89,6 +89,7 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     private const string DeliveryText = """{"commitMessage":"fix: change it","changeTitle":"Change it","changeDescription":"It changes it."}""";
     private const string UiSpec = "# Spec\n\n## Rating\nRISK: low\nSURFACES: ui\n\nREADY\n";
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(60);
+    private static readonly byte[] PngFile = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02];
 
     private readonly BoardWebFactory _factory;
     private readonly HttpClient _client;
@@ -268,6 +269,48 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
+    public async Task Feedback_ImageWithoutText_ReturnsToBuildAndStaysOutOfTheFileList()
+    {
+        string folder = AddJob("feedback-image-1", Station.You);
+
+        HttpResponseMessage response = await PostJsonAsync("/api/jobs/feedback-image-1/feedback", new { text = "", images = new[] { Convert.ToBase64String(PngFile) } });
+
+        Assert.Equal("Build", (await ReadJsonAsync(response)).GetProperty("station").GetString());
+        string stored = Assert.Single(Directory.GetFiles(Path.Combine(folder, DeliveryService.FeedbackImagesFolderName)));
+        Assert.Equal(PngFile, File.ReadAllBytes(stored));
+        Assert.Contains($"- {Path.GetFullPath(stored)}\n", File.ReadAllText(Path.Combine(folder, "feedback.md")));
+
+        JsonElement detail = await GetJsonAsync("/api/jobs/feedback-image-1");
+        Assert.DoesNotContain(detail.GetProperty("files").EnumerateArray(), file => file.GetProperty("name").GetString()!.Contains("image", StringComparison.Ordinal));
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/jobs/feedback-image-1/files/{DeliveryService.FeedbackImagesFolderName}/{Path.GetFileName(stored)}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Feedback_RefusedImages_AnswerWithAClearMessageAndLeaveTheJobAtYou()
+    {
+        string folder = AddJob("feedback-image-2", Station.You);
+        string gif = Convert.ToBase64String("GIF89a"u8.ToArray());
+        string png = Convert.ToBase64String(PngFile);
+
+        HttpResponseMessage noImageNoText = await PostJsonAsync("/api/jobs/feedback-image-2/feedback", new { text = " ", images = Array.Empty<string>() });
+        HttpResponseMessage notBase64 = await PostJsonAsync("/api/jobs/feedback-image-2/feedback", new { text = "text", images = new[] { "not base64!" } });
+        HttpResponseMessage wrongType = await PostJsonAsync("/api/jobs/feedback-image-2/feedback", new { text = "text", images = new[] { png, gif } });
+        HttpResponseMessage tooMany = await PostJsonAsync("/api/jobs/feedback-image-2/feedback", new { text = "text", images = Enumerable.Repeat(png, 11).ToArray() });
+
+        Assert.Equal(HttpStatusCode.BadRequest, noImageNoText.StatusCode);
+        Assert.Contains("text or an image", (await ReadJsonAsync(noImageNoText)).GetProperty("error").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, notBase64.StatusCode);
+        Assert.Contains("Image 1 is not valid base64", (await ReadJsonAsync(notBase64)).GetProperty("error").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, wrongType.StatusCode);
+        Assert.Contains("Image 2 is no PNG or JPEG file", (await ReadJsonAsync(wrongType)).GetProperty("error").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, tooMany.StatusCode);
+        Assert.Contains("at most 10 images", (await ReadJsonAsync(tooMany)).GetProperty("error").GetString());
+        Assert.False(Directory.Exists(Path.Combine(folder, DeliveryService.FeedbackImagesFolderName)));
+        Assert.False(File.Exists(Path.Combine(folder, "feedback.md")));
+        Assert.Equal(Station.You, _factory.Host.Store.Load("feedback-image-2")!.Station);
+    }
+
+    [Fact]
     public async Task Answer_JobParkedForQuestion_ReleasesIt()
     {
         string folder = AddJob("answer-1", Station.Spec, job => job with { ParkedFor = ParkReason.Question, Reason = "Which name?" });
@@ -347,6 +390,24 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
+    public async Task JobAction_ParkedJob_StartsAndShowsAsRunning()
+    {
+        string folder = AddJob("action-parked", Station.Deliver, job => job with { ParkedFor = ParkReason.Environment, WorktreeFolder = "worktree" });
+        File.WriteAllText(Path.Combine(folder, "spec.md"), UiSpec);
+
+        JsonElement offered = (await GetJsonAsync("/api/jobs/action-parked")).GetProperty("actions")[0];
+        HttpResponseMessage started = await _client.PostAsync("/api/jobs/action-parked/action/sandbox", null);
+        JsonElement running = (await GetJsonAsync("/api/jobs/action-parked")).GetProperty("actions")[0];
+        HttpResponseMessage stopped = await _client.PostAsync("/api/jobs/action-parked/action/sandbox/stop", null);
+
+        Assert.False(offered.GetProperty("isRunning").GetBoolean());
+        Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+        Assert.True(running.GetProperty("isRunning").GetBoolean());
+        Assert.Equal(HttpStatusCode.OK, stopped.StatusCode);
+        Assert.False(File.Exists(Path.Combine(folder, "action-sandbox.json")));
+    }
+
+    [Fact]
     public async Task JobAction_NotAtYouOrNoSurface_ReturnsConflict()
     {
         string building = AddJob("action-2", Station.Build);
@@ -374,6 +435,7 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
 
         Assert.DoesNotContain(detail.GetProperty("files").EnumerateArray(), file => file.GetProperty("name").GetString() == "action-sandbox.json");
         Assert.True(detail.GetProperty("actions")[0].GetProperty("isRunning").GetBoolean());
+        File.Delete(Path.Combine(folder, "action-sandbox.json"));
     }
 
     [Fact]
@@ -423,6 +485,38 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         Assert.True(lifetime.ApplicationStopping.WaitHandle.WaitOne(Bound));
         await engine.ExecuteTask!.WaitAsync(Bound);
+    }
+
+    [Fact]
+    public async Task Stop_RunningJobAction_AnswersAtOnceAndTheEngineEndsAfterTheStopScript()
+    {
+        using BoardWebFactory factory = new();
+        File.WriteAllText(Path.Combine(factory.ClientFolder, "actions", "stop.ps1"), """
+            #Requires -Version 7
+            param([Parameter(Mandatory)][string]$JobFolder)
+            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+            Start-Sleep -Seconds 5
+            Set-Content -LiteralPath (Join-Path $JobFolder 'stopped.txt') -Value 'stopped'
+            '{}'
+            """);
+        HttpClient client = factory.CreateClient();
+        client.Timeout = Bound;
+        FactoryHost engine = factory.Host;
+        const string JobId = "engine-stop-1";
+        engine.Store.SaveTicket(JobId, $"{JobId}: Title");
+        engine.Store.Save(new JobRecord { Id = JobId, TicketId = JobId, TicketUrl = "https://tracker.test/" + JobId, Station = Station.You });
+        string folder = engine.Store.GetJobFolder(JobId);
+        File.WriteAllText(Path.Combine(folder, "spec.md"), UiSpec);
+        HttpResponseMessage started = await client.PostAsync($"/api/jobs/{JobId}/action/sandbox", null);
+        Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+        Assert.True(File.Exists(Path.Combine(folder, "action-sandbox.json")));
+
+        HttpResponseMessage response = await client.PostAsync("/api/stop", null);
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.False(File.Exists(Path.Combine(folder, "stopped.txt")), "The answer waited for the stop script.");
+        Assert.True(SpinWait.SpinUntil(() => !File.Exists(Path.Combine(folder, "action-sandbox.json")), Bound), "The stop script never cleared the marker.");
+        Assert.True(File.Exists(Path.Combine(folder, "stopped.txt")));
     }
 
     [Fact]

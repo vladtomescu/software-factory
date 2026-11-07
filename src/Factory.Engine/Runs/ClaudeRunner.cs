@@ -159,7 +159,9 @@ public sealed class ClaudeRunner : IAgentRunner
 
     private static string BuildPrompt(AgentRunRequest request)
     {
-        return $"Do the work your role prompt describes. Job folder: {request.JobFolder}. Worktree: {request.WorktreeFolder}.";
+        string prompt = $"Do the work your role prompt describes. Job folder: {request.JobFolder}. Worktree: {request.WorktreeFolder}.";
+
+        return request.TaskNote is null ? prompt : prompt + " " + request.TaskNote;
     }
 
     private static string BuildSystemPrompt(AgentRunRequest request)

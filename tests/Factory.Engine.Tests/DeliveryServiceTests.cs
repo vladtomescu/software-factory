@@ -29,6 +29,8 @@ public sealed class DeliveryServiceTests : IDisposable
 
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(60);
     private static readonly HashSet<string> NothingBusy = [];
+    private static readonly byte[] PngBytes = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    private static readonly byte[] JpegBytes = [0xFF, 0xD8, 0xFF, 0xE0];
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "factory-delivery-" + Guid.NewGuid().ToString("N"));
     private readonly string _worktree;
@@ -78,6 +80,27 @@ public sealed class DeliveryServiceTests : IDisposable
     }
 
     private JobRecord Saved => _store.Load(JobId)!;
+
+    private static byte[] FeedbackImage(byte[] firstBytes, int size)
+    {
+        byte[] image = new byte[size];
+        firstBytes.CopyTo(image, 0);
+
+        return image;
+    }
+
+    /// <summary>The lines of <c>feedback.md</c> that list an image, without their list mark, in file order.</summary>
+    private string[] ListedImagePaths()
+    {
+        return [.. File.ReadAllLines(JobFile(DeliveryService.FeedbackFileName)).Where(line => line.StartsWith("- ", StringComparison.Ordinal)).Select(line => line[2..])];
+    }
+
+    private void AssertNothingStored()
+    {
+        Assert.Equal(Station.You, Saved.Station);
+        Assert.False(File.Exists(JobFile(DeliveryService.FeedbackFileName)));
+        Assert.False(Directory.Exists(JobFile(DeliveryService.FeedbackImagesFolderName)));
+    }
 
     private static void DeleteFolder(string folder)
     {
@@ -568,6 +591,172 @@ public sealed class DeliveryServiceTests : IDisposable
 
         Assert.True(Directory.Exists(JobFile("feedback-2/round-1")));
         Assert.False(Directory.Exists(JobFile("round-1")));
+    }
+
+    [Fact]
+    public void Feedback_PngAndJpeg_StoresThemUnderGeneratedNamesAndListsTheirPaths()
+    {
+        AtYou();
+        byte[] png = FeedbackImage(PngBytes, 32);
+        byte[] jpeg = FeedbackImage(JpegBytes, 32);
+
+        _service.Feedback(JobId, "Look at these.", [png, jpeg]);
+
+        string[] paths = ListedImagePaths();
+        Assert.Equal(2, paths.Length);
+        Assert.Matches(@"image-[0-9a-f]{32}\.png$", paths[0]);
+        Assert.Matches(@"image-[0-9a-f]{32}\.jpg$", paths[1]);
+        Assert.All(paths, path => Assert.True(Path.IsPathFullyQualified(path)));
+        Assert.All(paths, path => Assert.Equal(Path.GetFullPath(JobFile(DeliveryService.FeedbackImagesFolderName)), Path.GetDirectoryName(path)));
+        Assert.Equal(png, File.ReadAllBytes(paths[0]));
+        Assert.Equal(jpeg, File.ReadAllBytes(paths[1]));
+        Assert.Contains("Look at these.", File.ReadAllText(JobFile(DeliveryService.FeedbackFileName)));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(null)]
+    public void Feedback_ImageWithoutText_ReturnsToBuildAndListsThePath(string? text)
+    {
+        AtYou();
+
+        JobRecord job = _service.Feedback(JobId, text, [FeedbackImage(PngBytes, 32)]);
+
+        Assert.Equal(Station.Build, job.Station);
+        Assert.Single(ListedImagePaths());
+    }
+
+    [Fact]
+    public void Feedback_NoImagesOrText_IsRefused()
+    {
+        AtYou();
+
+        Assert.Throws<ArgumentException>(() => _service.Feedback(JobId, " ", []));
+        Assert.Equal(Station.You, Saved.Station);
+    }
+
+    [Theory]
+    [InlineData(new byte[] { })]
+    [InlineData(new byte[] { 0xFF, 0xD8 })]
+    [InlineData(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A })]
+    [InlineData(new byte[] { 0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x00, 0x00, 0x00 })]
+    [InlineData(new byte[] { 0x3C, 0x73, 0x76, 0x67, 0x3E })]
+    public void Feedback_OtherFirstBytes_IsRefusedAndStoresNothing(byte[] content)
+    {
+        AtYou();
+
+        JobActionRefusedException refusal = Assert.Throws<JobActionRefusedException>(() => _service.Feedback(JobId, "text", [FeedbackImage(PngBytes, 32), content]));
+
+        Assert.Contains("Image 2 is no PNG or JPEG file", refusal.Message);
+        AssertNothingStored();
+    }
+
+    [Fact]
+    public void Feedback_TenImages_StoresAll()
+    {
+        AtYou();
+
+        _service.Feedback(JobId, "text", [.. Enumerable.Repeat(FeedbackImage(PngBytes, 32), DeliveryService.MaxFeedbackImages)]);
+
+        Assert.Equal(10, ListedImagePaths().Distinct().Count());
+        Assert.Equal(10, Directory.GetFiles(JobFile(DeliveryService.FeedbackImagesFolderName)).Length);
+    }
+
+    [Fact]
+    public void Feedback_ElevenImages_IsRefusedAndStoresNothing()
+    {
+        AtYou();
+
+        JobActionRefusedException refusal = Assert.Throws<JobActionRefusedException>(() => _service.Feedback(JobId, "text", [.. Enumerable.Repeat(FeedbackImage(PngBytes, 32), DeliveryService.MaxFeedbackImages + 1)]));
+
+        Assert.Contains("at most 10 images", refusal.Message);
+        AssertNothingStored();
+    }
+
+    [Fact]
+    public void Feedback_ImageAtTheSizeLimit_StoresIt()
+    {
+        AtYou();
+
+        _service.Feedback(JobId, "text", [FeedbackImage(JpegBytes, DeliveryService.MaxFeedbackImageBytes)]);
+
+        Assert.Equal(DeliveryService.MaxFeedbackImageBytes, new FileInfo(Assert.Single(ListedImagePaths())).Length);
+    }
+
+    [Fact]
+    public void Feedback_ImageAboveTheSizeLimit_IsRefusedAndStoresNothing()
+    {
+        AtYou();
+
+        JobActionRefusedException refusal = Assert.Throws<JobActionRefusedException>(() => _service.Feedback(JobId, "text", [FeedbackImage(PngBytes, DeliveryService.MaxFeedbackImageBytes + 1)]));
+
+        Assert.Contains("at most 10 MB", refusal.Message);
+        AssertNothingStored();
+    }
+
+    [Fact]
+    public void Feedback_ImageNotAtYou_IsRefusedAndStoresNothing()
+    {
+        AtYou();
+        Save(Saved with { Station = Station.Build });
+
+        Assert.Throws<IllegalJobMoveException>(() => _service.Feedback(JobId, "text", [FeedbackImage(PngBytes, 32)]));
+
+        Assert.False(Directory.Exists(JobFile(DeliveryService.FeedbackImagesFolderName)));
+    }
+
+    [Fact]
+    public void Feedback_Later_KeepsTheEarlierImagesAndTheirLinesUnderTheirOwnFeedback()
+    {
+        AtYou();
+        _service.Feedback(JobId, "first text", [FeedbackImage(PngBytes, 32)]);
+        string firstPath = Assert.Single(ListedImagePaths());
+        Save(Saved with { Station = Station.You });
+
+        _service.Feedback(JobId, "second text", [FeedbackImage(JpegBytes, 32)]);
+
+        string text = File.ReadAllText(JobFile(DeliveryService.FeedbackFileName));
+        string[] paths = ListedImagePaths();
+        Assert.Equal(2, paths.Length);
+        Assert.Equal(firstPath, paths[0]);
+        Assert.True(File.Exists(firstPath));
+        Assert.True(File.Exists(paths[1]));
+        Assert.True(text.IndexOf("first text", StringComparison.Ordinal) < text.IndexOf(firstPath, StringComparison.Ordinal));
+        Assert.True(text.IndexOf(firstPath, StringComparison.Ordinal) < text.IndexOf("second text", StringComparison.Ordinal));
+        Assert.True(text.IndexOf("second text", StringComparison.Ordinal) < text.IndexOf(paths[1], StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Feedback_ImagesFolderExists_DoesNotCountAsAnEarlierFeedback()
+    {
+        AtYou();
+        Directory.CreateDirectory(JobFile("round-1"));
+
+        _service.Feedback(JobId, "first", [FeedbackImage(PngBytes, 32)]);
+        Save(Saved with { Station = Station.You });
+        Directory.CreateDirectory(JobFile("round-1"));
+        _service.Feedback(JobId, "second", [FeedbackImage(PngBytes, 32)]);
+
+        Assert.True(Directory.Exists(JobFile("feedback-1/round-1")));
+        Assert.True(Directory.Exists(JobFile("feedback-2/round-1")));
+        Assert.False(Directory.Exists(JobFile("feedback-3")));
+    }
+
+    [Fact]
+    public async Task RetryAsync_FeedbackImages_MoveWithTheOtherEvidence()
+    {
+        AtYou();
+        _service.Feedback(JobId, "wrong color", [FeedbackImage(PngBytes, 32)]);
+        string imageName = Path.GetFileName(Assert.Single(ListedImagePaths()));
+        Save(Saved with { Station = Station.You });
+        await _service.RejectAsync(JobId).WaitAsync(Bound);
+
+        await _service.RetryAsync(JobId).WaitAsync(Bound);
+
+        Assert.False(Directory.Exists(JobFile(DeliveryService.FeedbackImagesFolderName)));
+        Assert.True(File.Exists(Path.Combine(JobFolder, "retry-1", DeliveryService.FeedbackImagesFolderName, imageName)));
+        Assert.Contains(imageName, File.ReadAllText(Path.Combine(JobFolder, "retry-1", DeliveryService.FeedbackFileName)));
     }
 
     [Fact]

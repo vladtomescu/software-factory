@@ -929,6 +929,32 @@ public sealed class StationRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task RunAsync_FeedbackFileExists_BuilderRequestNamesItAndNoOtherRoleDoes()
+    {
+        string feedbackFile = Path.Combine(JobFolder, DeliveryService.FeedbackFileName);
+        File.WriteAllText(feedbackFile, "secret feedback text");
+
+        await Drive(NewStation());
+
+        FakeRunner.Call[] builderCalls = [.. _runner.Calls.Where(call => call.Role == Builder)];
+        Assert.NotEmpty(builderCalls);
+        Assert.All(builderCalls, call =>
+        {
+            Assert.Contains(feedbackFile, call.Request.TaskNote);
+            Assert.DoesNotContain("secret feedback text", call.Request.TaskNote);
+        });
+        Assert.All(_runner.Calls.Where(call => call.Role != Builder), call => Assert.Null(call.Request.TaskNote));
+    }
+
+    [Fact]
+    public async Task RunAsync_NoFeedbackFile_BuilderRequestHasNoNote()
+    {
+        await Drive(NewStation());
+
+        Assert.All(_runner.Calls, call => Assert.Null(call.Request.TaskNote));
+    }
+
+    [Fact]
     public async Task RunAsync_BuilderRunFails_UsesARound()
     {
         _runner.Next(Builder, Returns(Failed()));

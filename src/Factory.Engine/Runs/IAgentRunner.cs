@@ -26,6 +26,9 @@ public sealed record AgentRunRequest
     /// <summary>The client's tool deny-rules. They reach Claude unchanged and win over any allow rule.</summary>
     public IReadOnlyList<string> DenyRules { get; init; } = [];
 
+    /// <summary>One extra line for this run, appended to the prompt. Null adds nothing.</summary>
+    public string? TaskNote { get; init; }
+
     /// <summary>The run and its child processes end after this time.</summary>
     public required TimeSpan TimeLimit { get; init; }
 }

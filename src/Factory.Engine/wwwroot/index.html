@@ -3,219 +3,235 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#17302b">
+<meta name="theme-color" content="#1c1730">
 <title>Factory board</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
+  /* Night shift: violet dark, and one sodium lamp. Amber always means "this waits on you". */
   :root {
-    color-scheme: light;
-    --enamel: #dce3dd;
-    --plate: #f6f8f5;
-    --ink: #17302b;
-    --ink-soft: #4a5e58;
-    --steel: #8fa198;
-    --safety: #f5c400;
-    --safety-pale: #fff3bd;
-    --signal: #a8231b;
-    --lamp: #16784a;
-    --type: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Arial Narrow", Arial, sans-serif;
-    --type-narrow: "Bahnschrift Condensed", Bahnschrift, "DIN Condensed", "Roboto Condensed", "Arial Narrow", Arial, sans-serif;
-    --type-command: "Cascadia Mono", Consolas, Menlo, monospace;
+    color-scheme: dark;
+    --night: #1c1730;
+    --floor: #27213f;
+    --raised: #332b50;
+    --line: #4a4070;
+    --chalk: #f3effb;
+    --dust: #b9b0d2;
+    --lamp: #ffc23d;
+    --lamp-ink: #241a05;
+    --proof: #62ddbe;
+    --alarm: #ff94a7;
+    --alarm-floor: #47233f;
+    --display: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+    --text: "Segoe UI Variable Text", "Segoe UI", -apple-system, Roboto, system-ui, sans-serif;
+    --code: "Cascadia Code", Consolas, ui-monospace, Menlo, "Roboto Mono", monospace;
   }
 
   * { box-sizing: border-box; }
 
+  html { -webkit-text-size-adjust: 100%; }
+
   body {
     margin: 0;
-    background: var(--enamel);
-    color: var(--ink);
-    font: 15px/1.35 var(--type);
+    background: var(--night);
+    color: var(--chalk);
+    font: 16px/1.5 var(--text);
   }
 
-  a { color: inherit; }
+  h1, h2, h3, p, ol, ul, dl, dd, figure { margin: 0; }
 
-  :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+  ol, ul { padding: 0; list-style: none; }
 
-  h1, h2, p, dl, dd { margin: 0; }
+  a { color: inherit; text-underline-offset: 3px; }
 
+  :focus-visible { outline: 3px solid var(--lamp); outline-offset: 2px; }
+
+  code { font: .875em/1.5 var(--code); overflow-wrap: anywhere; }
+
+  button, input, textarea { font: inherit; color: inherit; }
+
+  /* The top row */
   .masthead {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
-    gap: 10px 36px;
-    padding: 14px 20px 12px;
+    align-items: center;
+    gap: 12px 36px;
+    padding: 18px 20px 26px;
   }
 
-  .masthead h1 {
-    font: 600 30px/1 var(--type-narrow);
+  .masthead h1 { font: inherit; }
+
+  .home {
+    font: 600 28px/1.1 var(--display);
+    text-decoration-color: var(--line);
+    text-decoration-thickness: 2px;
   }
 
-  .gauges { display: flex; flex-wrap: wrap; gap: 6px 28px; }
+  .home:hover { text-decoration-color: var(--lamp); }
 
-  .gauge { display: flex; align-items: baseline; gap: 8px; }
+  .gauges { display: flex; flex-wrap: wrap; gap: 4px 26px; }
 
-  .gauge dt { color: var(--ink-soft); }
+  .gauge { display: flex; flex-direction: row-reverse; align-items: baseline; gap: 7px; }
 
-  .gauge dd {
-    font: 600 26px/1 var(--type-narrow);
-    font-variant-numeric: tabular-nums;
-  }
+  .gauge dt { color: var(--dust); font-size: 14px; }
+
+  .gauge dd { font: 600 22px/1.2 var(--display); font-variant-numeric: tabular-nums; }
 
   .start-form {
     display: flex;
-    flex: 1 1 340px;
+    flex: 1 1 320px;
     flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
-    gap: 6px 8px;
+    gap: 6px 10px;
   }
+
+  .start-form label { color: var(--dust); font-size: 14px; white-space: nowrap; }
 
   .start-form input {
     flex: 1 1 200px;
-    max-width: 460px;
     min-width: 0;
-    padding: 6px 8px;
-    border: 1px solid var(--ink);
-    border-radius: 2px;
-    background: var(--plate);
-    color: var(--ink);
-    font: inherit;
+    max-width: 340px;
+    height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--floor);
   }
 
-  .start-error {
-    flex-basis: 100%;
-    color: var(--signal);
-    text-align: right;
-  }
+  .start-error { flex-basis: 100%; color: var(--alarm); font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+
+  /* The job view shows only the way home in the top row. */
+  .in-job .gauges, .in-job .start-form { display: none; }
 
   .button {
-    padding: 6px 16px;
-    border: 1px solid var(--ink);
-    border-radius: 2px;
-    background: var(--ink);
-    color: var(--plate);
-    font: 600 15px/1.35 var(--type);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
+    padding: 0 16px;
+    border: 1px solid var(--dust);
+    border-radius: 8px;
+    background: transparent;
+    font-weight: 600;
+    font-size: 15px;
     cursor: pointer;
+    text-decoration: none;
   }
 
-  .button:hover { background: var(--ink-soft); }
+  .button:hover { background: var(--raised); }
 
-  .button:disabled { background: var(--steel); border-color: var(--steel); cursor: default; }
+  .button:disabled { opacity: .45; cursor: not-allowed; }
 
   .banner {
-    padding: 9px 20px;
-    background: var(--signal);
-    color: #fff;
+    margin: 0 20px 14px;
+    padding: 10px 14px;
+    border-left: 4px solid var(--alarm);
+    border-radius: 4px;
+    background: var(--alarm-floor);
     font-weight: 600;
   }
 
-  .banner + .banner { border-top: 1px solid #fff; }
-
   .banner-detail {
     max-width: 90ch;
+    color: var(--alarm);
     font-weight: 400;
     overflow-wrap: anywhere;
   }
 
-  .line {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1.7fr) repeat(2, minmax(0, 1fr));
-    min-height: 46vh;
-    border-top: 1px solid var(--steel);
-    border-bottom: 1px solid var(--steel);
-  }
+  main { padding: 0 20px 48px; }
 
-  .station { min-width: 0; padding-bottom: 12px; }
+  /* The line */
+  .line { display: flex; align-items: stretch; }
 
-  .station + .station { border-left: 1px solid var(--steel); }
+  .station { flex: 1 1 0; min-width: 0; padding: 0 6px; }
+
+  .station-empty { flex: 0 0 92px; }
 
   .station-head {
+    position: relative;
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: baseline;
-    gap: 8px;
-    padding: 18px 10px 6px;
-    border-bottom: 4px solid var(--ink);
-    font: 600 20px/1.1 var(--type-narrow);
+    gap: 0 8px;
+    margin: 0 -6px 12px;
+    padding: 16px 8px 0;
+    border-top: 2px solid var(--line);
+    font: 600 18px/1.2 var(--display);
   }
 
-  .station-count {
-    font-size: 16px;
-    font-weight: 400;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .station-you {
-    position: relative;
-    background: var(--safety-pale);
-    border-left-color: var(--ink);
-    border-right: 1px solid var(--ink);
-  }
-
-  .station-you + .station { border-left: 0; }
-
-  /* The floor marking where the line stops and a person takes over. */
-  .station-you::before {
+  /* One stop on the rail, with the job count beside it. */
+  .station-head::before {
     content: "";
     position: absolute;
-    inset: 0 0 auto;
+    top: -6px;
+    left: 8px;
+    width: 10px;
     height: 10px;
-    background: repeating-linear-gradient(-45deg, var(--ink) 0 9px, var(--safety) 9px 18px);
+    border-radius: 50%;
+    background: var(--night);
+    border: 2px solid var(--line);
   }
 
-  .station-you .station-head { font-size: 24px; }
+  .station.has-jobs .station-head::before { background: var(--dust); border-color: var(--dust); }
 
-  .station-you.has-jobs .station-head { background: var(--safety); }
+  .station-empty .station-head { color: var(--dust); font-weight: 400; font-size: 16px; }
 
-  .cards { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+  .count { font-weight: 400; font-variant-numeric: tabular-nums; color: var(--dust); }
 
-  .empty-note { padding: 2px 2px 0; color: var(--ink-soft); }
+  .bay-note { margin-bottom: 12px; color: var(--dust); font-size: 14px; }
 
-  .lane { padding: 14px 20px 18px; }
-
-  .lane + .lane { border-top: 1px solid var(--steel); }
-
-  .lane-head {
-    display: flex;
-    gap: 10px;
-    align-items: baseline;
-    margin-bottom: 8px;
-    font: 600 20px/1.1 var(--type-narrow);
+  /* The one lit bay on a dark floor, lit only while a job waits there. */
+  .station-you.has-jobs {
+    position: relative;
+    z-index: 1;
+    flex-grow: 1.55;
+    margin: -14px 10px;
+    padding: 14px 12px 16px;
+    border-radius: 12px;
+    background: var(--lamp);
+    color: var(--lamp-ink);
+    box-shadow: 0 0 80px 12px rgba(255, 194, 61, .2);
   }
 
-  .lane-cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-    gap: 10px;
-    align-items: start;
+  .station-you.has-jobs .station-head {
+    margin: 0 0 2px;
+    padding: 0;
+    border: 0;
+    font-size: 30px;
+    line-height: 1.1;
   }
+
+  .station-you.has-jobs .station-head::before { display: none; }
+
+  .station-you.has-jobs .count { color: inherit; }
+
+  .station-you.has-jobs .bay-note { color: inherit; font-weight: 600; }
+
+  .cards { display: flex; flex-direction: column; gap: 8px; }
 
   .card {
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    padding: 8px 9px;
-    border: 1px solid var(--steel);
-    border-radius: 2px;
-    background: var(--plate);
+    gap: 7px;
+    padding: 11px 12px 12px;
+    border-radius: 8px;
+    background: var(--floor);
+    color: var(--chalk);
     font-size: 14px;
+    line-height: 1.4;
   }
 
-  .card:hover { border-color: var(--ink); }
+  .card:hover { background: var(--raised); }
 
-  .card .button { align-self: flex-start; }
+  .station-you.has-jobs :focus-visible { outline-color: var(--lamp-ink); }
 
-  /* A parked job stands in a bay marked on the floor. */
-  .card-parked { border: 2px dashed var(--ink); }
-
-  .card-rejected { opacity: .78; }
+  .station-you.has-jobs .card :focus-visible { outline-color: var(--lamp); }
 
   .card-title {
-    font-weight: 600;
-    font-size: 15px;
-    line-height: 1.25;
+    font: 600 16px/1.25 var(--display);
     text-decoration: none;
     overflow-wrap: anywhere;
   }
@@ -225,13 +241,15 @@
   /* The whole card opens the job. Anything else that takes a click sits above this layer. */
   a.card-title::after { content: ""; position: absolute; inset: 0; }
 
-  .card-above { position: relative; z-index: 1; }
+  .card-above { position: relative; z-index: 1; align-self: flex-start; }
 
-  .card-ticket, .card-facts { color: var(--ink-soft); overflow-wrap: anywhere; }
+  .card-ticket, .card-facts { color: var(--dust); overflow-wrap: anywhere; }
 
   .card-facts { display: flex; flex-wrap: wrap; gap: 0 12px; }
 
-  .card-kind { font-weight: 600; }
+  .card-state { font-weight: 600; color: var(--proof); }
+
+  .card-kind { font-weight: 600; color: var(--dust); }
 
   .card-note {
     display: -webkit-box;
@@ -241,64 +259,135 @@
     overflow-wrap: anywhere;
   }
 
-  .card-alert { color: var(--signal); font-weight: 600; overflow-wrap: anywhere; }
+  .card-alert { color: var(--alarm); font-weight: 600; overflow-wrap: anywhere; }
 
   .card-waits {
     align-self: flex-start;
-    padding: 1px 6px;
-    background: var(--safety);
+    padding: 1px 8px;
+    border-radius: 4px;
+    background: var(--lamp);
+    color: var(--lamp-ink);
     font-weight: 600;
   }
 
   .card-command {
     display: block;
-    padding: 5px 7px;
-    background: var(--ink);
-    color: var(--plate);
-    font: 13px/1.35 var(--type-command);
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: var(--floor);
+    font: 13px/1.5 var(--code);
     overflow-wrap: anywhere;
     user-select: all;
   }
 
-  .progress {
-    display: grid;
-    grid-template-columns: repeat(8, 1fr);
-    gap: 2px;
-    height: 6px;
-  }
+  .card-proof { display: flex; flex-direction: column; gap: 7px; }
 
-  .progress-step { background: var(--enamel); }
+  .card-proof:empty { display: none; }
 
-  .progress-step.passed { background: var(--ink); }
+  .ticks { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; }
 
-  .progress-step.current { background: var(--ink); }
+  .ticks i { height: 4px; border-radius: 1px; background: var(--raised); }
 
-  .at-work .progress-step.current { background: var(--lamp); animation: lamp 1.6s ease-in-out infinite; }
+  .card:hover .ticks i { background: var(--line); }
 
-  .card-parked .progress-step.current { background: var(--steel); }
+  .ticks .passed, .card:hover .ticks .passed { background: var(--dust); }
+
+  .ticks .here, .card:hover .ticks .here { background: var(--chalk); }
+
+  .ticks .working, .card:hover .ticks .working { background: var(--proof); animation: lamp 1.6s ease-in-out infinite; }
 
   @keyframes lamp { 50% { opacity: .35; } }
 
   @media (prefers-reduced-motion: reduce) {
-    .at-work .progress-step.current { animation: none; }
+    .ticks .working, .card:hover .ticks .working { animation: none; }
   }
 
-  /* On a narrow screen the line stacks, and what waits on the reader comes first. */
+  /* What has proof: one cell per criterion. */
+  .proof-cells { display: grid; gap: 3px; }
+
+  .proof-cells i { height: 8px; border-radius: 2px; background: var(--lamp); }
+
+  .proof-cells .proven { background: var(--proof); }
+
+  .proof-cells .failed { background: var(--alarm); }
+
+  .proof-line { font-weight: 600; }
+
+  /* The lanes */
+  .lane { margin-top: 44px; }
+
+  .lane-head { margin-bottom: 10px; font: 600 18px/1.2 var(--display); }
+
+  .lane-cards { display: flex; flex-direction: column; gap: 10px; }
+
+  .empty-note { color: var(--dust); }
+
+  /* A parked job stands in a bay marked on the floor. */
+  .bay {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) minmax(0, 3fr);
+    gap: 8px 28px;
+    padding: 14px 16px;
+    border: 2px dashed var(--line);
+    border-radius: 10px;
+    font-size: 14px;
+    line-height: 1.4;
+  }
+
+  .bay:hover { border-color: var(--dust); }
+
+  .bay > div { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+
+  .bay .card-facts { flex-direction: column; }
+
+  .bay-reason { font-size: 15px; max-width: 62ch; overflow-wrap: anywhere; white-space: pre-wrap; }
+
+  /* Narrow screens: what waits on the reader comes first, and empty stations shrink to one row. */
   @media (max-width: 900px) {
-    .line { display: flex; flex-direction: column; min-height: 0; }
-    .station + .station { border-left: 0; }
-    .station-you { order: -1; border-right: 0; }
-    .station { padding-bottom: 0; }
-    .cards:empty { display: none; }
-    .start-form { justify-content: flex-start; }
-    .start-form input { max-width: none; }
+    .masthead { gap: 10px 20px; padding: 14px 16px 20px; }
+
+    .start-form { flex: 1 1 100%; justify-content: flex-start; gap: 6px 8px; }
+
+    .start-form label { flex: 1 1 100%; }
+
+    .start-form input { max-width: none; flex: 1 1 0; }
+
     .start-error { text-align: left; }
+
+    .banner { margin: 0 16px 12px; }
+
+    main { padding: 0 16px 40px; }
+
+    .line { flex-wrap: wrap; gap: 18px 0; }
+
+    .line:has(.has-jobs) { min-height: 0; }
+
+    .station { flex: 1 1 100%; padding: 0; }
+
+    .station-head { margin: 0 0 10px; padding: 12px 0 0; }
+
+    .station-head::before { left: 0; }
+
+    .station-you { order: -1; }
+
+    .station-you.has-jobs { flex: 1 1 100%; margin: 0 0 6px; padding: 14px 12px; }
+
+    .station-empty { order: 1; flex: 1 1 22%; padding-right: 12px; }
+
+    .station-empty .station-head { margin: 0; font-size: 15px; }
+
+    .lane { margin-top: 30px; }
+
+    .bay { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+
+    .bay .card-facts { flex-direction: row; }
   }
 </style>
 </head>
 <body>
 <header class="masthead">
-  <h1>Factory board</h1>
+  <h1><a class="home" href="#">Factory board</a></h1>
   <dl class="gauges">
     <div class="gauge" title="Jobs with an agent on them at this moment">
       <dt>Agents at work</dt>
@@ -324,11 +413,11 @@
 <main>
   <div id="line" class="line"></div>
   <section class="lane" aria-labelledby="parked-head">
-    <h2 id="parked-head" class="lane-head">Parked <span id="parked-count" class="station-count"></span></h2>
+    <h2 id="parked-head" class="lane-head">Parked <span id="parked-count" class="count"></span></h2>
     <div id="parked-cards" class="lane-cards"></div>
   </section>
   <section id="rejected-lane" class="lane" aria-labelledby="rejected-head" hidden>
-    <h2 id="rejected-head" class="lane-head">Rejected <span id="rejected-count" class="station-count"></span></h2>
+    <h2 id="rejected-head" class="lane-head">Rejected <span id="rejected-count" class="count"></span></h2>
     <div id="rejected-cards" class="lane-cards"></div>
   </section>
 </main>
@@ -410,25 +499,28 @@ function waitsOnReader(job) {
 
 function progressBar(job) {
   const index = STATIONS.indexOf(job.station);
-  const bar = element('div', 'progress');
+  const bar = element('div', 'ticks');
   bar.setAttribute('role', 'progressbar');
   bar.setAttribute('aria-valuemin', '1');
   bar.setAttribute('aria-valuemax', String(STATIONS.length));
   bar.setAttribute('aria-valuenow', String(index + 1));
   bar.setAttribute('aria-label', `At ${job.station}, station ${index + 1} of ${STATIONS.length}`);
   STATIONS.forEach((_, step) => {
-    bar.append(element('span', `progress-step${step < index ? ' passed' : ''}${step === index ? ' current' : ''}`));
+    const kind = step < index ? 'passed' : step === index ? (isAtWork(job) ? 'working' : 'here') : '';
+    bar.append(element('i', kind));
   });
   return bar;
 }
 
-function jobCardBase(job, className) {
-  const card = element('article', className);
+function jobTitle(job) {
   const title = element('a', 'card-title', job.title);
   title.href = `#job/${encodeURIComponent(job.id)}`;
   title.dataset.key = `job:${job.id}`;
-  card.append(title, element('p', 'card-ticket', `${capitalize(boardState.displayNames.ticket)} ${job.ticketId}`), progressBar(job));
-  return card;
+  return title;
+}
+
+function ticketLine(job) {
+  return element('p', 'card-ticket', `${capitalize(boardState.displayNames.ticket)} ${job.ticketId}`);
 }
 
 function jobFacts(job) {
@@ -452,8 +544,17 @@ function changeLink(job) {
   return link;
 }
 
+/** A job at You shows what has proof. The job view reads that from the job's files and fills this slot. */
+function proofSlot(job) {
+  const slot = element('div', 'card-proof');
+  slot.dataset.proofJob = job.id;
+  return slot;
+}
+
 function stationCard(job) {
-  const card = jobCardBase(job, `card${isAtWork(job) ? ' at-work' : ''}`);
+  const card = element('article', 'card');
+  card.append(jobTitle(job), ticketLine(job), job.station === 'You' ? proofSlot(job) : progressBar(job));
+  if (isAtWork(job)) card.append(element('p', 'card-state', 'Agent at work'));
   if (waitsForMerge(job)) card.append(element('p', 'card-waits', 'Waits for your merge'));
   if (job.isDeliveryPending) card.append(element('p', 'card-kind', 'Delivering'));
   if (job.targetMoved) card.append(element('p', 'card-alert', 'Target branch moved'));
@@ -473,35 +574,44 @@ function parkedKind(job) {
   }
 }
 
+function bayColumn(...nodes) {
+  const column = element('div');
+  column.append(...nodes);
+  return column;
+}
+
 function parkedCard(job) {
-  const card = jobCardBase(job, 'card card-parked');
-  card.append(element('p', waitsForAnswer(job) ? 'card-waits' : 'card-kind', parkedKind(job)));
+  const why = bayColumn(element('p', waitsForAnswer(job) ? 'card-waits' : 'card-kind', parkedKind(job)));
   if (job.parkedFor === 'Command') {
-    card.append(element('code', 'card-command card-above', job.reason));
+    why.append(element('code', 'card-command card-above', job.reason));
   } else if (job.parkedFor === 'Question') {
-    card.append(element('p', 'card-note', job.reason));
+    why.append(element('p', 'bay-reason', job.reason));
   } else if (job.reason) {
-    card.append(element('p', 'card-note', clientWords(job.reason)));
+    why.append(element('p', 'bay-reason', clientWords(job.reason)));
   }
+  why.append(...jobAlerts(job));
   const facts = jobFacts(job);
   facts.prepend(element('span', '', `Stopped at ${job.station}`));
-  card.append(...jobAlerts(job), facts);
-  return card;
+  const bay = element('article', 'bay');
+  bay.append(bayColumn(jobTitle(job), ticketLine(job)), why, bayColumn(facts));
+  return bay;
 }
 
 function rejectedCard(job) {
-  const card = jobCardBase(job, 'card card-rejected');
   const retry = element('button', 'button card-above', 'Retry');
   retry.type = 'button';
   retry.dataset.key = `retry:${job.id}`;
   retry.addEventListener('click', () => act(retry, () => post(`/api/jobs/${encodeURIComponent(job.id)}/retry`)));
-  card.append(...jobAlerts(job), jobFacts(job), retry);
-  return card;
+  const facts = jobFacts(job);
+  facts.prepend(element('span', '', `Rejected at ${job.station}`));
+  const bay = element('article', 'bay');
+  bay.append(bayColumn(jobTitle(job), ticketLine(job)), bayColumn(...jobAlerts(job)), bayColumn(facts, retry));
+  return bay;
 }
 
 function pendingCard(ticket) {
   const card = element('article', 'card');
-  const start = element('button', 'button', 'Start');
+  const start = element('button', 'button card-above', 'Start');
   start.type = 'button';
   start.dataset.key = `start:${ticket.id}`;
   start.addEventListener('click', () => act(start, () => post('/api/tickets/start', { url: ticket.url })));
@@ -589,10 +699,13 @@ function renderStations(state) {
     const jobs = onLine.filter(job => job.station === station);
     const cards = jobs.map(stationCard);
     if (station === 'Queue') cards.push(...state.pendingTickets.map(pendingCard));
-    if (station === 'You' && cards.length === 0) cards.push(element('p', 'empty-note', 'Nothing waits on you.'));
     column.querySelector('.cards').replaceChildren(...cards);
-    column.querySelector('.station-count').textContent = jobs.length + (station === 'Queue' ? state.pendingTickets.length : 0);
-    column.classList.toggle('has-jobs', jobs.length > 0);
+    column.querySelector('.count').textContent = cards.length;
+    column.classList.toggle('has-jobs', cards.length > 0);
+    column.classList.toggle('station-empty', cards.length === 0 && station !== 'You');
+    if (station === 'You') {
+      column.querySelector('.bay-note').textContent = cards.length === 0 ? 'Nothing waits on you.' : `${jobCount(cards.length)} on you`;
+    }
   }
 }
 
@@ -642,8 +755,10 @@ function buildLine() {
     const column = element('section', `station${station === 'You' ? ' station-you' : ''}`);
     column.id = `station-${station}`;
     const head = element('h2', 'station-head', station);
-    head.append(element('span', 'station-count', '0'));
-    column.append(head, element('div', 'cards'));
+    head.append(element('span', 'count', '0'));
+    column.append(head);
+    if (station === 'You') column.append(element('p', 'bay-note'));
+    column.append(element('div', 'cards'));
     return column;
   });
   document.getElementById('line').replaceChildren(...columns);
@@ -671,7 +786,7 @@ async function pollForever() {
   setTimeout(pollForever, POLL_MILLISECONDS);
 }
 
-window.board = { get state() { return boardState; }, refresh, post, clientWords, element, capitalize, isWebAddress };
+window.board = { get state() { return boardState; }, refresh, post, clientWords, element, capitalize, isWebAddress, waitsOnReader };
 
 buildLine();
 watchStartForm();
