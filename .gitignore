@@ -5,3 +5,4 @@ obj/
 TestResults/
 jobs/
 !src/Factory.Engine/Jobs/
+panel-runs/

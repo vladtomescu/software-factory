@@ -2,6 +2,7 @@ using System.Text.Json;
 using Factory.Engine.Clients;
 using Factory.Engine.Jobs;
 using Factory.Engine.Orchestration;
+using Factory.Engine.Runs;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Factory.Engine.Board;
@@ -45,7 +46,11 @@ public sealed record BoardState(
     string? LastPollError,
     string? LastLoopError);
 
-public sealed record PanelSummary(string Name, string Title);
+/// <summary>A panel in the board's state. <see cref="Pause"/> is set when a usage limit or an expired login stopped the last run, and the board shows the banner from it.</summary>
+public sealed record PanelSummary(string Name, string Title, bool IsRunning, string? FileDate, string? Problem, RunOutcome? Pause);
+
+/// <summary>One panel's own page: its status, the record of its last run and the text of its newest file. <see cref="Text"/> is null while no file exists.</summary>
+public sealed record PanelView(string Name, string Title, bool IsRunning, string? FileDate, bool IsToday, string? Text, string? Problem, RunOutcome? Pause, PanelRunRecord? LastRun);
 
 public sealed record JobActionSummary(string Surface, string Name, string Label);
 
@@ -93,6 +98,7 @@ public static class BoardApi
         api.MapGet("/jobs/{id}", GetJob);
         api.MapGet("/jobs/{id}/files/{**name}", GetFile);
         api.MapGet("/jobs/{id}/diff", GetDiffAsync);
+        api.MapGet("/panels/{name}", GetPanel);
 
         api.MapPost("/tickets/start", StartTicket);
         api.MapPost("/jobs/{id}/start", StartPendingTicket);
@@ -122,7 +128,7 @@ public static class BoardApi
         return app;
     }
 
-    private static BoardState GetState(FactoryHost factory, ClientConfig config)
+    private static BoardState GetState(FactoryHost factory, ClientConfig config, PanelService panels)
     {
         List<JobCard> jobs = [.. factory.Store.LoadAll().Select(job => Card(factory, job))];
         List<PendingTicket> pending = [.. factory.Queue.PendingManual.Select(ticket => new PendingTicket(ticket.Id, ticket.Url, ticket.Title))];
@@ -132,7 +138,7 @@ public static class BoardApi
             config.Rounds,
             jobs,
             pending,
-            [.. config.Panels.Select(panel => new PanelSummary(panel.Name, panel.Title))],
+            [.. config.Panels.Select(panel => Summarize(panel, panels))],
             [.. config.JobActions.Select(action => new JobActionSummary(action.Surface, action.Name, action.Label))],
             factory.Queue.LastPollError,
             factory.LastLoopError);
@@ -216,12 +222,50 @@ public static class BoardApi
         };
     }
 
-    /// <summary>The panel service is not part of the board yet, so the route checks the name and says so.</summary>
-    private static IResult RunPanel(string name, ClientConfig config)
+    private static PanelSummary Summarize(PanelConfig panel, PanelService panels)
     {
-        return config.Panels.Any(panel => panel.Name == name)
-            ? Results.Json(new ErrorBody("The board has no panel service yet."), statusCode: StatusCodes.Status501NotImplemented)
-            : Results.NotFound(new ErrorBody($"No panel '{name}'."));
+        PanelStatus status = panels.GetStatus(panel);
+
+        return new PanelSummary(panel.Name, panel.Title, status.IsRunning, panels.FindLatestFile(panel)?.Date.ToString("yyyy-MM-dd"), status.Problem, status.Pause);
+    }
+
+    private static IResult GetPanel(string name, ClientConfig config, PanelService panels)
+    {
+        PanelConfig? panel = config.Panels.FirstOrDefault(candidate => candidate.Name == name);
+        if (panel is null)
+        {
+            return Results.NotFound(new ErrorBody($"No panel '{name}'."));
+        }
+
+        PanelStatus status = panels.GetStatus(panel);
+        PanelFile? file = panels.FindLatestFile(panel);
+        string? text = null;
+        if (file is not null)
+        {
+            try
+            {
+                text = PanelService.ReadText(file);
+            }
+            catch (IOException)
+            {
+                // The run moves its file in at this moment, and the next poll reads it.
+            }
+        }
+
+        return Results.Ok(new PanelView(panel.Name, panel.Title, status.IsRunning, file?.Date.ToString("yyyy-MM-dd"), file?.Date == panels.Today, text, status.Problem, status.Pause, status.LastRun));
+    }
+
+    private static IResult RunPanel(string name, ClientConfig config, PanelService panels)
+    {
+        PanelConfig? panel = config.Panels.FirstOrDefault(candidate => candidate.Name == name);
+        if (panel is null)
+        {
+            return Results.NotFound(new ErrorBody($"No panel '{name}'."));
+        }
+
+        panels.Start(panel);
+
+        return Results.Accepted(value: new { status = "running" });
     }
 
     private static IResult Feedback(string id, FeedbackRequest? body, FactoryHost factory)

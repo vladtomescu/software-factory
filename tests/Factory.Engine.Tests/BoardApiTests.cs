@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Factory.Engine.Board;
+using Factory.Engine.Clients;
 using Factory.Engine.Jobs;
 using Factory.Engine.Orchestration;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -24,11 +26,20 @@ public sealed class BoardWebFactory : WebApplicationFactory<Program>
         """;
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "factory-board-" + Guid.NewGuid().ToString("N"));
+    private readonly bool _startPanels;
 
     private FactoryHost? _engine;
+    private PanelService? _panels;
 
     public BoardWebFactory()
+        : this(startPanels: false)
     {
+    }
+
+    /// <param name="startPanels">True leaves out <c>--no-panel-start</c>, so the program starts the panels itself.</param>
+    internal BoardWebFactory(bool startPanels)
+    {
+        _startPanels = startPanels;
         ClientFolder = Path.Combine(_root, "client");
         CopyFolder(Path.Combine(AppContext.BaseDirectory, "Fixtures", "client"), ClientFolder);
         File.WriteAllText(Path.Combine(ClientFolder, "scripts", "tickets.ps1"), TicketsScript);
@@ -40,12 +51,19 @@ public sealed class BoardWebFactory : WebApplicationFactory<Program>
 
     protected override IHost CreateHost(IHostBuilder builder)
     {
-        builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["client"] = ClientFolder, ["claude"] = TestProcesses.StubPath }));
+        Dictionary<string, string?> settings = new() { ["client"] = ClientFolder, ["claude"] = TestProcesses.StubPath };
+        if (!_startPanels)
+        {
+            settings["no-panel-start"] = "true";
+        }
+
+        builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(settings));
 
         IHost host = base.CreateHost(builder);
 
         // The program starts the loop on its own thread once the host runs. A stop before that start would miss the loop.
         _engine = host.Services.GetRequiredService<FactoryHost>();
+        _panels = host.Services.GetRequiredService<PanelService>();
         Assert.True(SpinWait.SpinUntil(() => _engine.ExecuteTask is not null, TestProcesses.Bound), "The program never started the loop.");
 
         return host;
@@ -59,6 +77,7 @@ public sealed class BoardWebFactory : WebApplicationFactory<Program>
         {
             using CancellationTokenSource bound = new(TestProcesses.Bound);
             _engine?.StopAsync(bound.Token).GetAwaiter().GetResult();
+            _panels?.DisposeAsync().AsTask().GetAwaiter().GetResult();
 
             foreach (string file in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
             {
@@ -81,6 +100,63 @@ public sealed class BoardWebFactory : WebApplicationFactory<Program>
         {
             CopyFolder(folder, Path.Combine(target, Path.GetFileName(folder)));
         }
+    }
+}
+
+public sealed class ProgramPanelStartTests
+{
+    [Fact]
+    public void Program_NoSwitch_StartsThePanelThatHasNoFileForToday()
+    {
+        using BoardWebFactory factory = new(startPanels: true);
+        PanelService panels = factory.Services.GetRequiredService<PanelService>();
+        PanelConfig panel = factory.Services.GetRequiredService<ClientConfig>().Panels[0];
+
+        bool ran = SpinWait.SpinUntil(() => panels.GetStatus(panel).LastRun is not null, TestProcesses.Bound);
+
+        Assert.True(ran, "The program never started the panel run.");
+        Assert.True(File.Exists(Path.Combine(factory.ClientFolder, PanelService.RunFolderName, panel.Name, PanelService.LastRunFileName)));
+    }
+
+    [Fact]
+    public async Task Program_SwitchSet_StartsNoPanelRun()
+    {
+        using BoardWebFactory factory = new(startPanels: false);
+        PanelService panels = factory.Services.GetRequiredService<PanelService>();
+        PanelConfig panel = factory.Services.GetRequiredService<ClientConfig>().Panels[0];
+
+        // The factory returns once the loop runs, and the program's next step is the panel start.
+        await Task.Delay(TimeSpan.FromSeconds(2));
+
+        Assert.False(panels.GetStatus(panel).IsRunning);
+        Assert.Null(panels.GetStatus(panel).LastRun);
+    }
+}
+
+public sealed class EngineArgumentsTests
+{
+    [Theory]
+    [InlineData("--no-panel-start", "--client", "folder", "--claude", "stub")]
+    [InlineData("--client", "folder", "--no-panel-start", "--claude", "stub")]
+    [InlineData("--client", "folder", "--claude", "stub", "--no-panel-start")]
+    [InlineData("--no-panel-start=true", "--client", "folder", "--claude", "stub")]
+    public void Parse_SwitchAnywhere_SetsItAndLeavesTheOtherSettingsWhole(params string[] args)
+    {
+        EngineArguments parsed = EngineArguments.Parse(args);
+
+        Assert.True(parsed.NoPanelStart);
+        Assert.Equal(["--client", "folder", "--claude", "stub"], parsed.Settings);
+        IConfiguration settings = new ConfigurationBuilder().AddCommandLine(parsed.Settings).Build();
+        Assert.Equal("folder", settings["client"]);
+        Assert.Equal("stub", settings["claude"]);
+    }
+
+    [Theory]
+    [InlineData("--client", "folder")]
+    [InlineData("--client", "folder", "--no-panel-start=false")]
+    public void Parse_NoSwitchOrFalse_LeavesItOff(params string[] args)
+    {
+        Assert.False(EngineArguments.Parse(args).NoPanelStart);
     }
 }
 
@@ -439,10 +515,29 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
-    public async Task RunPanel_UnknownName_ReturnsNotFound()
+    public async Task Panel_UnknownName_ReturnsNotFound()
     {
         Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/api/panels/unknown/run", null)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotImplemented, (await _client.PostAsync("/api/panels/brief/run", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync("/api/panels/unknown")).StatusCode);
+    }
+
+    [Fact]
+    public async Task RunPanel_KnownName_StartsARunAndTheViewShowsItsFailure()
+    {
+        Assert.Equal(HttpStatusCode.Accepted, (await _client.PostAsync("/api/panels/brief/run", null)).StatusCode);
+        await _factory.Services.GetRequiredService<PanelService>().WhenIdle("brief");
+
+        JsonElement view = await GetJsonAsync("/api/panels/brief");
+
+        Assert.Equal("Brief", view.GetProperty("title").GetString());
+        Assert.False(view.GetProperty("isRunning").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, view.GetProperty("text").ValueKind);
+        Assert.Equal("The run ended without writing the panel file.", view.GetProperty("problem").GetString());
+        JsonElement lastRun = view.GetProperty("lastRun");
+        Assert.Equal("Failed", lastRun.GetProperty("result").GetString());
+        Assert.False(lastRun.GetProperty("wroteFile").GetBoolean());
+        Assert.Equal("The run ended without writing the panel file.", lastRun.GetProperty("reason").GetString());
+        Assert.Equal(0, lastRun.GetProperty("deniedCalls").GetInt32());
     }
 
     [Fact]

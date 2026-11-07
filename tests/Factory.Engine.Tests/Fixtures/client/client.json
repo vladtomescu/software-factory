@@ -34,7 +34,7 @@
   "repoTargets": { "app": "main" },
   "displayNames": { "ticket": "ticket", "change": "change" },
   "panels": [
-    { "name": "brief", "title": "Brief", "collectScript": "panels/collect.ps1", "prompt": "prompts/brief.md", "outputFile": "out/brief.md" }
+    { "name": "brief", "title": "Brief", "collectScript": "panels/collect.ps1", "prompt": "prompts/brief.md", "outputFile": "out/brief-{date}.md" }
   ],
   "jobActions": [
     { "surface": "ui", "name": "sandbox", "label": "Open sandbox", "startScript": "actions/start.ps1", "stopScript": "actions/stop.ps1" }

@@ -28,7 +28,7 @@ public enum DeliverStep
 /// <summary>The result of one script call. <see cref="Json"/> is the parsed stdout, or null when stdout is empty, not JSON or not UTF-8; <see cref="JsonError"/> then names the problem. <see cref="WasKilled"/> is true when the time limit ended the script, so no cleanup inside the script ran.</summary>
 public sealed record ScriptResult(int ExitCode, ScriptOutcome Outcome, string Stdout, string Stderr, JsonElement? Json, string? JsonError, bool WasKilled = false);
 
-/// <summary>Calls the client scripts with <c>pwsh -NoProfile -File</c>. Scripts print JSON on stdout and errors on stderr, and each sets <c>[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)</c> first, because pwsh otherwise writes redirected output in the console code page. A script that does not start, or that passes the client's script time limit, returns <see cref="ScriptOutcome.EnvironmentFailure"/>.</summary>
+/// <summary>Calls the client scripts with <c>pwsh -NoProfile -File</c>. Scripts print JSON on stdout and errors on stderr, and each sets <c>[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)</c> first, because pwsh otherwise writes redirected output in the console code page. A script that does not start, or that passes its time limit, returns <see cref="ScriptOutcome.EnvironmentFailure"/>.</summary>
 public sealed class ClientScripts
 {
     private const int NoExitCode = -1;
@@ -37,6 +37,8 @@ public sealed class ClientScripts
 
     private readonly ClientConfig _config;
     private readonly string _pwsh;
+
+    private TimeSpan ScriptLimit => TimeSpan.FromMinutes(_config.ScriptTimeLimitMinutes);
 
     public ClientScripts(ClientConfig config, string pwshPath = "pwsh")
     {
@@ -83,12 +85,12 @@ public sealed class ClientScripts
         return RunScriptAsync("cleanup.ps1", ["-JobFolder", jobFolder], cancellationToken);
     }
 
-    /// <summary>Runs a panel's collect script. It takes no job folder.</summary>
+    /// <summary>Runs a panel's collect script. It takes no job folder, and it has the panel's time limit.</summary>
     public Task<ScriptResult> CollectPanelAsync(PanelConfig panel, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(panel);
 
-        return RunAsync(_config.ResolveScript(panel.CollectScript), [], killOnClose: true, cancellationToken);
+        return RunAsync(_config.ResolveScript(panel.CollectScript), [], killOnClose: true, TimeSpan.FromMinutes(panel.TimeLimitMinutes), cancellationToken);
     }
 
     /// <summary>Runs the start or stop script of a job action for one job. A server the start script leaves behind keeps running after the script exits.</summary>
@@ -96,16 +98,16 @@ public sealed class ClientScripts
     {
         ArgumentNullException.ThrowIfNull(action);
 
-        return RunAsync(_config.ResolveScript(start ? action.StartScript : action.StopScript), ["-JobFolder", jobFolder], killOnClose: false, cancellationToken);
+        return RunAsync(_config.ResolveScript(start ? action.StartScript : action.StopScript), ["-JobFolder", jobFolder], killOnClose: false, ScriptLimit, cancellationToken);
     }
 
     private Task<ScriptResult> RunScriptAsync(string scriptName, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
     {
-        return RunAsync(Path.Combine(_config.ScriptsFolder, scriptName), arguments, killOnClose: true, cancellationToken);
+        return RunAsync(Path.Combine(_config.ScriptsFolder, scriptName), arguments, killOnClose: true, ScriptLimit, cancellationToken);
     }
 
     /// <summary>Runs one script inside its own job object. Cancellation kills the script and all its descendants, then throws. The time limit kills them too, and the job is not at fault.</summary>
-    private async Task<ScriptResult> RunAsync(string scriptPath, IReadOnlyList<string> arguments, bool killOnClose, CancellationToken cancellationToken)
+    private async Task<ScriptResult> RunAsync(string scriptPath, IReadOnlyList<string> arguments, bool killOnClose, TimeSpan timeLimit, CancellationToken cancellationToken)
     {
         ProcessStartInfo startInfo = new(_pwsh) { WorkingDirectory = _config.ClientFolder };
         startInfo.ArgumentList.Add("-NoProfile");
@@ -117,7 +119,7 @@ public sealed class ClientScripts
         }
 
         using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        limit.CancelAfter(TimeSpan.FromMinutes(_config.ScriptTimeLimitMinutes));
+        limit.CancelAfter(timeLimit);
 
         ChildProcessResult child = await ChildProcess.RunAsync(startInfo, killOnClose, limit.Token);
         if (child.StartFailure is not null)
@@ -128,7 +130,7 @@ public sealed class ClientScripts
         if (child.WasKilled)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string message = $"The script {Path.GetFileName(scriptPath)} passed its time limit of {_config.ScriptTimeLimitMinutes:0.##} minutes and was ended with its child processes.";
+            string message = $"The script {Path.GetFileName(scriptPath)} passed its time limit of {timeLimit.TotalMinutes:0.##} minutes and was ended with its child processes.";
 
             return new ScriptResult(NoExitCode, ScriptOutcome.EnvironmentFailure, string.Empty, message, null, null, WasKilled: true);
         }

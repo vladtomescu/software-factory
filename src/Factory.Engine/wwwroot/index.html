@@ -101,8 +101,28 @@
 
   .start-error { flex-basis: 100%; color: var(--alarm); font-weight: 600; text-align: right; overflow-wrap: anywhere; }
 
-  /* The job view shows only the way home in the top row. */
-  .in-job .gauges, .in-job .start-form { display: none; }
+  /* Each client panel has a link in the top row, to its own page. */
+  .panel-links { display: flex; flex-wrap: wrap; gap: 8px 10px; }
+
+  .panel-links:empty { display: none; }
+
+  .panel-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--floor);
+    font-weight: 600;
+    font-size: 15px;
+    text-decoration: none;
+  }
+
+  .panel-link:hover { background: var(--raised); border-color: var(--dust); }
+
+  /* The job view and a panel page show only the way home in the top row. */
+  .in-job .gauges, .in-job .start-form, .in-job .panel-links { display: none; }
 
   .button {
     display: inline-flex;
@@ -402,6 +422,7 @@
       <dd id="questions-before-you">0</dd>
     </div>
   </dl>
+  <nav id="panel-links" class="panel-links" aria-label="Panels"></nav>
   <form id="start-form" class="start-form">
     <label id="start-label" for="start-address">Address</label>
     <input id="start-address" type="text" autocomplete="off" spellcheck="false">
@@ -674,11 +695,31 @@ function renderBanners(state) {
   const nodes = [];
   if (engineUnreachable) nodes.push(banner('The board cannot reach the engine. It keeps trying, and the page shows the last known state.'));
   if (state) {
-    nodes.push(...pauseBanners(state.jobs));
+    nodes.push(...pauseBanners(state.jobs), ...panelBanners(state.panels));
     if (state.lastPollError) nodes.push(banner('The engine could not read the client\'s list.', state.lastPollError));
     if (state.lastLoopError) nodes.push(banner('The engine\'s last pass failed.', state.lastLoopError));
   }
   document.getElementById('banners').replaceChildren(...nodes);
+}
+
+function renderPanelLinks(panels) {
+  const links = panels.map(panel => {
+    const link = element('a', 'panel-link', panel.title);
+    link.href = `#panel/${encodeURIComponent(panel.name)}`;
+    link.dataset.key = `panel:${panel.name}`;
+    return link;
+  });
+  document.getElementById('panel-links').replaceChildren(...links);
+}
+
+/** A panel run that hit a usage limit or an expired login counts like a job run that did. */
+function panelBanners(panels) {
+  return panels.filter(panel => panel.pause).map(panel => {
+    const title = panel.pause === 'LoginFailure'
+      ? `The login expired. The ${panel.title} panel stopped. Sign in again, then use Run again on its page.`
+      : `A usage limit is reached. The ${panel.title} panel stopped. Use Run again on its page later.`;
+    return banner(title, panel.problem);
+  });
 }
 
 function renderGauges(jobs) {
@@ -724,6 +765,7 @@ function renderLanes(jobs) {
 function render(state) {
   const focusKey = document.activeElement?.dataset?.key;
   renderStartForm(state.displayNames);
+  renderPanelLinks(state.panels);
   renderGauges(state.jobs);
   renderStations(state);
   renderLanes(state.jobs);
@@ -793,5 +835,6 @@ watchStartForm();
 pollForever();
 </script>
 <script src="job.js" defer></script>
+<script src="panel.js" defer></script>
 </body>
 </html>

@@ -72,5 +72,16 @@
   },
   "protectedPaths": [".git/", "tests/"],
   "repoTargets": { "scratch": "main" },
-  "displayNames": { "ticket": "ticket", "change": "change" }
+  "displayNames": { "ticket": "ticket", "change": "change" },
+  "panels": [
+    {
+      "name": "ticket-digest",
+      "title": "Ticket digest",
+      "collectScript": "panels/collect-tickets.ps1",
+      "prompt": "prompts/ticket-digest.md",
+      "outputFile": "output/digest-{date}.md",
+      "model": "sonnet",
+      "timeLimitMinutes": 5
+    }
+  ]
 }

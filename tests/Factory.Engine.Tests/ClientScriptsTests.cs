@@ -81,7 +81,7 @@ public sealed class ClientScriptsTests : IDisposable
         Assert.Equal(["secrets/", ".git/"], config.ProtectedPaths);
         Assert.Equal("main", config.RepoTargets["app"]);
         Assert.Equal(new DisplayNames("ticket", "change"), config.DisplayNames);
-        Assert.Equal(new PanelConfig("brief", "Brief", "panels/collect.ps1", "prompts/brief.md", "out/brief.md"), Assert.Single(config.Panels));
+        Assert.Equal(new PanelConfig("brief", "Brief", "panels/collect.ps1", "prompts/brief.md", "out/brief-{date}.md"), Assert.Single(config.Panels));
         Assert.Equal(new JobActionConfig("ui", "sandbox", "Open sandbox", "actions/start.ps1", "actions/stop.ps1"), Assert.Single(config.JobActions));
     }
 
@@ -577,6 +577,61 @@ public sealed class ClientScriptsTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run.WaitAsync(TestProcesses.Bound));
         await TestProcesses.AssertEndsAsync(scriptId);
         await TestProcesses.AssertEndsAsync(grandchildId);
+    }
+
+    [Fact]
+    public async Task CollectPanelAsync_ScriptHangsPastThePanelLimit_KillsItAndItsChildWhileTheScriptLimitIsFarOff()
+    {
+        string childPid = Path.Combine(_jobFolder, "child.pid");
+        WriteScript(Path.Combine(_clientFolder, "panels", "collect.ps1"), StartStubLine(["--sleep"]) + WritePidLine("$child.Id", childPid) + "Start-Sleep -Seconds 40\nexit 0\n");
+        EditConfig(root => root["panels"]![0]!["timeLimitMinutes"] = 0.1);
+        ClientConfig config = ClientConfig.Load(_clientFolder);
+
+        ScriptResult result = await new ClientScripts(config).CollectPanelAsync(config.Panels[0]).WaitAsync(TestProcesses.Bound);
+
+        Assert.Equal(60, config.ScriptTimeLimitMinutes);
+        Assert.Equal(ScriptOutcome.EnvironmentFailure, result.Outcome);
+        Assert.True(result.WasKilled);
+        Assert.Contains("collect.ps1", result.Stderr);
+        Assert.Contains("time limit of 0.1 minutes", result.Stderr);
+        await TestProcesses.AssertEndsAsync(await TestProcesses.WaitForPidAsync(childPid));
+    }
+
+    [Theory]
+    [InlineData("Bad Name")]
+    [InlineData("UPPER")]
+    [InlineData("../up")]
+    [InlineData("-first")]
+    public void Load_BadPanelName_NamesThePanel(string name)
+    {
+        EditConfig(root => root["panels"]![0]!["name"] = name);
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains($"panel name '{name}'", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("out/{date}/brief-{date}.md")]
+    [InlineData("out/{date}/brief.md")]
+    [InlineData("out/brief.md")]
+    public void Load_DateNotOnlyInTheFileName_NamesThePanel(string outputFile)
+    {
+        EditConfig(root => root["panels"]![0]!["outputFile"] = outputFile);
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("needs {date} in the file name", ex.Message);
+    }
+
+    [Fact]
+    public void Load_OutputOutsideTheRootFolder_NamesThePath()
+    {
+        EditConfig(root => root["panels"]![0]!["outputFile"] = "../outside/brief-{date}.md");
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'../outside/brief-{date}.md' lies outside the root folder", ex.Message);
     }
 
     [Fact]

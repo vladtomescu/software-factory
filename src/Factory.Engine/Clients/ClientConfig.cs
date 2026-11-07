@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Factory.Engine.Jobs;
 using Factory.Engine.Runs;
 
@@ -22,8 +23,13 @@ public sealed class ClientConfigException : Exception
 /// <summary>The words the board shows for a work item and for a reviewed code change.</summary>
 public sealed record DisplayNames(string Ticket, string Change);
 
-/// <summary>A board panel: a collect script, a prompt and the file the run writes.</summary>
-public sealed record PanelConfig(string Name, string Title, string CollectScript, string Prompt, string OutputFile);
+/// <summary>A board panel: a collect script, a prompt and the file the run writes. <see cref="Prompt"/> and <see cref="OutputFile"/> are paths relative to the client folder. <see cref="OutputFile"/> holds <c>{date}</c> in its file name, which the engine replaces with the day as <c>yyyy-MM-dd</c>. A run uses <see cref="Model"/>. <see cref="TimeLimitMinutes"/> limits the collect script and the agent, each on its own.</summary>
+public sealed record PanelConfig(string Name, string Title, string CollectScript, string Prompt, string OutputFile, string Model = PanelConfig.DefaultModel, double TimeLimitMinutes = PanelConfig.DefaultTimeLimitMinutes)
+{
+    public const string DefaultModel = "sonnet";
+    public const double DefaultTimeLimitMinutes = 10;
+    public const string DatePlaceholder = "{date}";
+}
 
 /// <summary>A job action offered for one surface, started and stopped by client scripts.</summary>
 public sealed record JobActionConfig(string Surface, string Name, string Label, string StartScript, string StopScript);
@@ -44,7 +50,7 @@ public sealed record RoleModel(string Low, string Medium, string High)
 }
 
 /// <summary>The settings of one client, read from <c>client.json</c> in the client folder.</summary>
-public sealed record ClientConfig
+public sealed partial record ClientConfig
 {
     public const string ConfigFileName = "client.json";
     public const string ScriptsFolderName = "scripts";
@@ -109,7 +115,7 @@ public sealed record ClientConfig
     /// <summary>Minutes per agent role.</summary>
     public IReadOnlyDictionary<string, int> TimeLimits { get; init; } = new Dictionary<string, int>();
 
-    /// <summary>The minutes any one client script may run. Optional in <c>client.json</c>.</summary>
+    /// <summary>The minutes any one client script may run, except a panel's collect script, which has the panel's limit. Optional in <c>client.json</c>.</summary>
     public double ScriptTimeLimitMinutes { get; init; } = DefaultScriptTimeLimitMinutes;
 
     /// <summary>Model per agent role and job risk.</summary>
@@ -173,6 +179,7 @@ public sealed record ClientConfig
 
         config = config with { ClientFolder = folder, RootFolder = rootFolder };
         config.ValidateScripts();
+        config.ValidatePanels();
 
         return config;
     }
@@ -383,6 +390,53 @@ public sealed record ClientConfig
             RequireScriptFile(ResolveScript(action.StopScript), action.StopScript);
         }
     }
+
+    /// <summary>Resolves a panel's prompt or output path against the client folder. Throws when it leaves the root folder.</summary>
+    public string ResolvePanelPath(string relativePath)
+    {
+        string full = Path.GetFullPath(Path.Combine(ClientFolder, relativePath));
+        string root = Path.GetFullPath(RootFolder + Path.DirectorySeparatorChar);
+        if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ClientConfigException($"Client panel path '{relativePath}' lies outside the root folder {RootFolder}.");
+        }
+
+        return full;
+    }
+
+    private void ValidatePanels()
+    {
+        HashSet<string> names = new(StringComparer.Ordinal);
+        foreach (PanelConfig panel in Panels)
+        {
+            if (!PanelNamePattern().IsMatch(panel.Name))
+            {
+                throw new ClientConfigException($"Client panel name '{panel.Name}' must use lowercase letters, digits and hyphens only.");
+            }
+
+            if (!names.Add(panel.Name))
+            {
+                throw new ClientConfigException($"Client panel name '{panel.Name}' is used twice.");
+            }
+
+            string fileName = Path.GetFileName(panel.OutputFile);
+            string folderPart = panel.OutputFile[..^fileName.Length];
+            if (!fileName.Contains(PanelConfig.DatePlaceholder, StringComparison.Ordinal) || folderPart.Contains(PanelConfig.DatePlaceholder, StringComparison.Ordinal))
+            {
+                throw new ClientConfigException($"Client panel '{panel.Name}' needs {PanelConfig.DatePlaceholder} in the file name of 'outputFile', so each day keeps its own file.");
+            }
+
+            ResolvePanelPath(panel.OutputFile);
+            RequireScriptFile(ResolvePanelPath(panel.Prompt), panel.Prompt);
+            if (string.IsNullOrWhiteSpace(panel.Model) || panel.TimeLimitMinutes <= 0)
+            {
+                throw new ClientConfigException($"Client panel '{panel.Name}' needs a model and a time limit above 0.");
+            }
+        }
+    }
+
+    [GeneratedRegex("^[a-z0-9][a-z0-9-]*$")]
+    private static partial Regex PanelNamePattern();
 
     private static void RequireScriptFile(string path, string name)
     {

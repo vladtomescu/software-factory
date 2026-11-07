@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Serialization;
+using Factory.Engine;
 using Factory.Engine.Board;
 using Factory.Engine.Clients;
 using Factory.Engine.Orchestration;
@@ -9,7 +10,8 @@ const int FailedStart = 1;
 const string AgentsFolderName = "agents";
 const string WebRootFolderName = "wwwroot";
 
-IConfiguration arguments = new ConfigurationBuilder().AddCommandLine(args).Build();
+EngineArguments engineArguments = EngineArguments.Parse(args);
+IConfiguration arguments = new ConfigurationBuilder().AddCommandLine(engineArguments.Settings).Build();
 string? clientFolder = arguments["client"];
 if (string.IsNullOrWhiteSpace(clientFolder))
 {
@@ -20,10 +22,13 @@ if (string.IsNullOrWhiteSpace(clientFolder))
 
 ClientConfig config;
 FactoryHost factory;
+PanelService panels;
 try
 {
     config = ClientConfig.Load(clientFolder);
-    factory = new FactoryHost(config, new ClaudeRunner(arguments["claude"] ?? "claude"), Path.Combine(AppContext.BaseDirectory, AgentsFolderName));
+    ClaudeRunner runner = new(arguments["claude"] ?? "claude");
+    factory = new FactoryHost(config, runner, Path.Combine(AppContext.BaseDirectory, AgentsFolderName));
+    panels = new PanelService(config, new ClientScripts(config).CollectPanelAsync, runner);
 }
 catch (ClientConfigException ex)
 {
@@ -35,7 +40,7 @@ catch (ClientConfigException ex)
 // The content root is the current folder, so the board's files come from next to the program.
 WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
-    Args = args,
+    Args = engineArguments.Settings,
     WebRootPath = Path.Combine(AppContext.BaseDirectory, WebRootFolderName),
 });
 builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, config.Port));
@@ -44,6 +49,7 @@ builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.C
 // The host stays out of the hosted services: the program starts its loop itself, after the port is taken.
 builder.Services.AddSingleton(config);
 builder.Services.AddSingleton(factory);
+builder.Services.AddSingleton(panels);
 
 WebApplication app = builder.Build();
 app.UseOriginGuard();
@@ -64,8 +70,16 @@ catch (IOException ex)
 }
 
 await factory.StartAsync(CancellationToken.None);
+
+// A panel without a file for today gets one run now. A test passes --no-panel-start to keep its panel runs its own.
+if (!engineArguments.NoPanelStart)
+{
+    panels.StartMissing();
+}
+
 await app.WaitForShutdownAsync();
 await factory.StopAsync(CancellationToken.None);
+await panels.DisposeAsync();
 
 return 0;
 
