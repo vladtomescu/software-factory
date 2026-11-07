@@ -346,6 +346,55 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    public void Load_NoDenyRules_GivesAnEmptyList()
+    {
+        EditConfig(root => root.Remove("denyRules"));
+
+        Assert.Empty(ClientConfig.Load(_clientFolder).DenyRules);
+    }
+
+    [Fact]
+    public void Load_DenyRules_KeepsThemInOrder()
+    {
+        EditConfig(root => root["denyRules"] = new JsonArray("Read(//x/secrets/**)", "Bash(*secrets*)"));
+
+        Assert.Equal(["Read(//x/secrets/**)", "Bash(*secrets*)"], ClientConfig.Load(_clientFolder).DenyRules);
+    }
+
+    [Theory]
+    [InlineData("\"Read(//x/secrets/**)\"")]
+    [InlineData("null")]
+    public void Load_DenyRulesNotAList_NamesTheField(string value)
+    {
+        EditConfig(root => root["denyRules"] = JsonNode.Parse(value));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'denyRules'", ex.Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(DenyRuleCases.Refused), MemberType = typeof(DenyRuleCases))]
+    public void Load_RefusedDenyRule_StopsAndNamesTheRule(string rule)
+    {
+        EditConfig(root => root["denyRules"] = new JsonArray(rule));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'denyRules'", ex.Message);
+        Assert.Contains($"'{rule}'", ex.Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(DenyRuleCases.Accepted), MemberType = typeof(DenyRuleCases))]
+    public void Load_AcceptedDenyRule_Loads(string rule)
+    {
+        EditConfig(root => root["denyRules"] = new JsonArray(rule));
+
+        Assert.Equal([rule], ClientConfig.Load(_clientFolder).DenyRules);
+    }
+
+    [Fact]
     public void Load_NoConfigFile_Throws()
     {
         File.Delete(Path.Combine(_clientFolder, ClientConfig.ConfigFileName));

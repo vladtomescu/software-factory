@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace Factory.Engine.Runs;
 
-/// <summary>Refuses allow rules that would give an unattended run too much. The client config checks them at load and the runner checks them again before each start.</summary>
+/// <summary>Refuses allow rules that would give an unattended run too much, and deny rules that would block nothing. The client config checks them at load and the runner checks them again before each start.</summary>
 public static class AllowListGuard
 {
     private const string JobFileName = "job.json";
@@ -34,6 +34,26 @@ public static class AllowListGuard
             "WRITE" or "EDIT" => FindPathProblem(argument, jobFolder, startFolder),
             _ => null,
         };
+    }
+
+    /// <summary>Returns why a deny rule is refused, or null when it is accepted. A deny rule may name any tool or path, because it only takes access away. The check refuses a rule that would silently block nothing.</summary>
+    public static string? FindDenyProblem(string rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        string trimmed = rule.Trim();
+        if (!TryParse(trimmed, out string tool, out _))
+        {
+            return "It must be one tool name, with at most one argument in brackets.";
+        }
+
+        if (trimmed.Contains(ClaudeRunner.WorktreePlaceholder, StringComparison.Ordinal) || trimmed.Contains(ClaudeRunner.JobFolderPlaceholder, StringComparison.Ordinal))
+        {
+            return "Deny rules are the same for every job, so a placeholder would stay as plain text and match nothing.";
+        }
+
+        bool isWritePathRule = tool.Equals("Write", StringComparison.OrdinalIgnoreCase) && trimmed.Contains('(');
+
+        return isWritePathRule ? "Claude did not match a Write rule with a path when measured. Use Edit(path)." : null;
     }
 
     private static bool TryParse(string rule, out string tool, out string argument)

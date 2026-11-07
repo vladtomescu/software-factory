@@ -23,6 +23,9 @@ public sealed record AgentRunRequest
     /// <summary>Tool allow-rules of the role. The texts <c>{worktree}</c> and <c>{jobFolder}</c> in a rule become those paths with forward slashes.</summary>
     public required IReadOnlyList<string> AllowList { get; init; }
 
+    /// <summary>The client's tool deny-rules. They reach Claude unchanged and win over any allow rule.</summary>
+    public IReadOnlyList<string> DenyRules { get; init; } = [];
+
     /// <summary>The run and its child processes end after this time.</summary>
     public required TimeSpan TimeLimit { get; init; }
 }
@@ -30,6 +33,6 @@ public sealed record AgentRunRequest
 /// <summary>Runs one agent and reports how it ended.</summary>
 public interface IAgentRunner
 {
-    /// <summary>Runs the agent. Cancelling <paramref name="cancellationToken"/> kills the run and throws; an expired time limit or a start failure returns a failed result. An allow rule the guard refuses throws <see cref="ArgumentException"/> and starts nothing.</summary>
+    /// <summary>Runs the agent. Cancelling <paramref name="cancellationToken"/> kills the run and throws; an expired time limit or a start failure returns a failed result. An allow or deny rule the guard refuses throws <see cref="ArgumentException"/> and starts nothing.</summary>
     Task<RunResult> RunAsync(AgentRunRequest request, CancellationToken cancellationToken = default);
 }

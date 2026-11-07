@@ -300,6 +300,34 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task RunAsync_NoDenyRules_PassesNoDenyFlag()
+    {
+        await CreateRunner().RunAsync(CreateRequest());
+
+        Assert.DoesNotContain(ReadArguments(ReadCapture()), argument => argument.StartsWith("--disallowedTools", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RunAsync_DenyRules_ReachClaudeUnchangedInOneArgumentAfterTheAllowRules()
+    {
+        await CreateRunner().RunAsync(CreateRequest(["Read"]) with { DenyRules = ["Read(//x/secrets/**)", " Bash(*secrets*) ", "Read(//x/secrets/**)"] });
+
+        string[] arguments = ReadArguments(ReadCapture());
+        Assert.Equal("--allowedTools=Read", arguments[^2]);
+        Assert.Equal("--disallowedTools=Read(//x/secrets/**),Bash(*secrets*)", arguments[^1]);
+    }
+
+    [Theory]
+    [MemberData(nameof(DenyRuleCases.Refused), MemberType = typeof(DenyRuleCases))]
+    public async Task RunAsync_RefusedDenyRule_ThrowsAndStartsNothing(string rule)
+    {
+        ArgumentException error = await Assert.ThrowsAsync<ArgumentException>(() => CreateRunner().RunAsync(CreateRequest() with { DenyRules = [rule] }));
+
+        Assert.Contains("refused", error.Message);
+        Assert.False(File.Exists(_capturePath));
+    }
+
+    [Fact]
     public async Task RunAsync_TimeLimitPassed_KillsChildAndReturnsFailed()
     {
         Environment.SetEnvironmentVariable("STUB_MODE", "hang");

@@ -136,6 +136,7 @@ public sealed class StationRunnerTests : IDisposable
             TimeLimits = ClientConfig.RequiredRoles.Select((role, index) => (role, index)).ToDictionary(pair => pair.role, pair => pair.index + 1),
             Models = models,
             AllowLists = ClientConfig.RequiredRoles.ToDictionary(role => role, role => new[] { "Read", $"Write({{jobFolder}}/{role}.md)" }),
+            DenyRules = ["Read(//x/secrets/**)"],
             ProtectedPaths = [ProtectedFile, "locked/"],
             RepoTargets = new Dictionary<string, string>(),
             DisplayNames = new DisplayNames("ticket", "change"),
@@ -269,6 +270,7 @@ public sealed class StationRunnerTests : IDisposable
             Assert.Equal(_worktree, call.Request.WorktreeFolder);
             Assert.Equal(JobFolder, call.Request.JobFolder);
             Assert.Equal(config.AllowLists[call.Role], call.Request.AllowList);
+            Assert.Equal(config.DenyRules, call.Request.DenyRules);
             Assert.Equal(TimeSpan.FromMinutes(config.TimeLimits[call.Role]), call.Request.TimeLimit);
             Assert.Equal(call.Role == Builder ? "client text of builder" : null, call.Request.ClientAddition);
         });

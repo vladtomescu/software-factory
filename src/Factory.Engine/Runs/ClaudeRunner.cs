@@ -5,7 +5,7 @@ using Factory.Engine.Processes;
 namespace Factory.Engine.Runs;
 
 /// <summary>The only class that starts Claude, so a change in how Claude is billed or started touches one place.</summary>
-/// <remarks>The argument order follows the engine combination probe. The prompt comes right after <c>-p</c>, because <c>--add-dir</c> and <c>--allowedTools</c> are variadic and swallow a trailing prompt; both use the <c>=</c> form with one value. The role text travels through <c>--append-system-prompt-file</c>, so its length cannot break the command line. The child gets no <c>CLAUDE*</c> or <c>ANTHROPIC*</c> variable, so it uses the stored login, and its stdin is closed.</remarks>
+/// <remarks>The argument order follows the engine combination probe. The prompt comes right after <c>-p</c>, because <c>--add-dir</c>, <c>--allowedTools</c> and <c>--disallowedTools</c> are variadic and swallow a trailing prompt; all three use the <c>=</c> form with one value. The role text travels through <c>--append-system-prompt-file</c>, so its length cannot break the command line. The child gets no <c>CLAUDE*</c> or <c>ANTHROPIC*</c> variable, so it uses the stored login, and its stdin is closed.</remarks>
 public sealed class ClaudeRunner : IAgentRunner
 {
     public const string WorktreePlaceholder = "{worktree}";
@@ -66,7 +66,7 @@ public sealed class ClaudeRunner : IAgentRunner
         }
     }
 
-    /// <summary>Builds the Claude arguments for a request. Throws <see cref="ArgumentException"/> for an allow rule that <see cref="AllowListGuard"/> refuses.</summary>
+    /// <summary>Builds the Claude arguments for a request. Throws <see cref="ArgumentException"/> for an allow or deny rule that <see cref="AllowListGuard"/> refuses.</summary>
     /// <param name="request">The run.</param>
     /// <param name="promptFile">The file that holds the role prompt.</param>
     public static IReadOnlyList<string> BuildArguments(AgentRunRequest request, string promptFile)
@@ -110,7 +110,24 @@ public sealed class ClaudeRunner : IAgentRunner
             "project",
             "--add-dir=" + request.WorktreeFolder,
             "--allowedTools=" + string.Join(',', rules.Distinct(StringComparer.Ordinal)),
+            .. BuildDenyArguments(request),
         ];
+    }
+
+    private static string[] BuildDenyArguments(AgentRunRequest request)
+    {
+        foreach (string rule in request.DenyRules)
+        {
+            string? problem = AllowListGuard.FindDenyProblem(rule);
+            if (problem is not null)
+            {
+                throw new ArgumentException($"Deny rule '{rule}' is refused. {problem}", nameof(request));
+            }
+        }
+
+        return request.DenyRules.Count == 0
+            ? []
+            : ["--disallowedTools=" + string.Join(',', request.DenyRules.Select(rule => rule.Trim()).Distinct(StringComparer.Ordinal))];
     }
 
     /// <summary>Claude accepts a <c>Write(path)</c> rule but never matches it, so the run is denied. An <c>Edit(path)</c> rule covers the Write tool on that path.</summary>

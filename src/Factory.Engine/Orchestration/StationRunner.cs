@@ -509,6 +509,7 @@ public sealed class StationRunner
             ClientAddition = File.Exists(clientAdditionFile) ? await File.ReadAllTextAsync(clientAdditionFile, cancellationToken) : null,
             Model = model,
             AllowList = _config.AllowLists[role],
+            DenyRules = _config.DenyRules,
             TimeLimit = TimeSpan.FromMinutes(_config.TimeLimits[role]),
         };
 

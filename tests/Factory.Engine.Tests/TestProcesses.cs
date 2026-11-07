@@ -154,3 +154,30 @@ public static class RefusedAllowRules
         "Write(work/**)",
     ];
 }
+
+/// <summary>Deny rules the guard refuses and accepts, shared by the config test and the runner test.</summary>
+public static class DenyRuleCases
+{
+    public static TheoryData<string> Refused =>
+    [
+        "",
+        "Read Write",
+        "Read(secrets/**",
+        "Read(a),Bash(b)",
+        "Read({worktree}/secrets/**)",
+        "Read({jobFolder}/**)",
+        "Write(secrets/**)",
+        "write(secrets/**)",
+    ];
+
+    public static TheoryData<string> Accepted =>
+    [
+        "Read(//x/secrets/**)",
+        "Edit(secrets/**)",
+        "Bash(*secrets*)",
+        "Bash",
+        "Write",
+        "PowerShell(*)",
+        "mcp__some-server__some_tool",
+    ];
+}

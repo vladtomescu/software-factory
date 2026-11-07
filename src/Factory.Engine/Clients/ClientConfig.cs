@@ -51,6 +51,7 @@ public sealed record ClientConfig
     public const double DefaultScriptTimeLimitMinutes = 60;
 
     private const string ScriptTimeLimitField = "scriptTimeLimitMinutes";
+    private const string DenyRulesField = "denyRules";
 
     /// <summary>The six scripts every client provides.</summary>
     public static readonly IReadOnlyList<string> RequiredScripts =
@@ -117,6 +118,9 @@ public sealed record ClientConfig
     /// <summary>Tool allow-rules per agent role.</summary>
     public IReadOnlyDictionary<string, string[]> AllowLists { get; init; } = new Dictionary<string, string[]>();
 
+    /// <summary>Tool deny-rules for every run of every role. Optional in <c>client.json</c>.</summary>
+    public IReadOnlyList<string> DenyRules { get; init; } = [];
+
     public IReadOnlyList<string> ProtectedPaths { get; init; } = [];
 
     /// <summary>Target branch per repo.</summary>
@@ -147,6 +151,7 @@ public sealed record ClientConfig
         JsonObject root = ParseRoot(file);
         ValidateFields(root);
         ValidateRoles(root);
+        ValidateDenyRules(root);
         ExpandSingleModels(root);
 
         ClientConfig config;
@@ -245,6 +250,29 @@ public sealed record ClientConfig
                 {
                     throw new ClientConfigException($"Client config role '{role}' has the allow rule '{text}', which is refused. {problem}");
                 }
+            }
+        }
+    }
+
+    private static void ValidateDenyRules(JsonObject root)
+    {
+        if (!root.ContainsKey(DenyRulesField))
+        {
+            return;
+        }
+
+        if (root[DenyRulesField] is not JsonArray rules)
+        {
+            throw new ClientConfigException($"Client config field '{DenyRulesField}' must be an array.");
+        }
+
+        foreach (JsonNode? rule in rules)
+        {
+            string text = rule?.ToString() ?? string.Empty;
+            string? problem = AllowListGuard.FindDenyProblem(text);
+            if (problem is not null)
+            {
+                throw new ClientConfigException($"Client config field '{DenyRulesField}' has the rule '{text}', which is refused. {problem}");
             }
         }
     }
