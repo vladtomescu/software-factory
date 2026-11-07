@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Enumeration;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -649,16 +650,21 @@ public sealed record ChangedPathsResult(IReadOnlyList<string> Paths, string? Err
 /// <summary>Reads which paths a job's branch changes, and matches them with the client's protected list. This is the engine's one use of git besides showing the diff.</summary>
 public static class ChangedPaths
 {
-    /// <summary>Returns the paths that differ between the point where the branch left its target and the worktree as it stands: commits, uncommitted edits and new files. A target that moved adds nothing, and a rename lists both names.</summary>
+    private const string MergeHead = "MERGE_HEAD";
+    private const int GitFoundNoRevision = 1;
+
+    /// <summary>Returns the paths that differ between the point where the branch left its target and the worktree as it stands: commits, uncommitted edits and new files. A target that moved adds nothing, and a rename lists both names. During an open merge, a tracked path counts only when it differs from both sides, so the files the target brings in stay out. A job's committed change that the merge leaves as it is counts again once the merge is finished.</summary>
     public static async Task<ChangedPathsResult> ReadAsync(string worktree, string target, CancellationToken cancellationToken = default)
     {
-        (string baseOutput, string? baseError) = await RunGitAsync(worktree, ["merge-base", target, "HEAD"], cancellationToken);
-        if (baseError is not null)
+        (string mergeHead, string? mergeHeadError) = await RunGitAsync(worktree, ["rev-parse", "--verify", "--quiet", MergeHead], cancellationToken, GitFoundNoRevision);
+        if (mergeHeadError is not null)
         {
-            return new ChangedPathsResult([], baseError);
+            return new ChangedPathsResult([], mergeHeadError);
         }
 
-        (string tracked, string? trackedError) = await RunGitAsync(worktree, ["diff", "--name-only", "--no-renames", "-z", baseOutput.Trim()], cancellationToken);
+        (IEnumerable<string> tracked, string? trackedError) = mergeHead.Length > 0
+            ? await ReadOpenMergeAsync(worktree, cancellationToken)
+            : await ReadSinceTargetAsync(worktree, target, cancellationToken);
         if (trackedError is not null)
         {
             return new ChangedPathsResult([], trackedError);
@@ -670,12 +676,44 @@ public static class ChangedPaths
             return new ChangedPathsResult([], createdError);
         }
 
-        string[] paths = (tracked + created).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        IEnumerable<string> paths = tracked.Concat(SplitPaths(created));
 
         return new ChangedPathsResult(paths.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList(), null);
     }
 
-    /// <summary>Tells whether a repo-relative path is protected. An entry that ends with a slash is a folder from the repo root, an entry with a slash inside is one exact path, and a plain name matches that file or folder name at any depth. Case does not count.</summary>
+    private static async Task<(IEnumerable<string> Paths, string? Error)> ReadSinceTargetAsync(string worktree, string target, CancellationToken cancellationToken)
+    {
+        (string baseOutput, string? baseError) = await RunGitAsync(worktree, ["merge-base", target, "HEAD"], cancellationToken);
+
+        return baseError is not null ? ([], baseError) : await ReadDiffAsync(worktree, baseOutput.Trim(), cancellationToken);
+    }
+
+    private static async Task<(IEnumerable<string> Paths, string? Error)> ReadOpenMergeAsync(string worktree, CancellationToken cancellationToken)
+    {
+        (IEnumerable<string> fromHead, string? headError) = await ReadDiffAsync(worktree, "HEAD", cancellationToken);
+        if (headError is not null)
+        {
+            return ([], headError);
+        }
+
+        (IEnumerable<string> fromMerge, string? mergeError) = await ReadDiffAsync(worktree, MergeHead, cancellationToken);
+
+        return mergeError is not null ? ([], mergeError) : (fromHead.Intersect(fromMerge, StringComparer.OrdinalIgnoreCase), null);
+    }
+
+    private static async Task<(IEnumerable<string> Paths, string? Error)> ReadDiffAsync(string worktree, string revision, CancellationToken cancellationToken)
+    {
+        (string output, string? error) = await RunGitAsync(worktree, ["diff", "--name-only", "--no-renames", "-z", revision], cancellationToken);
+
+        return (SplitPaths(output), error);
+    }
+
+    private static string[] SplitPaths(string output)
+    {
+        return output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    /// <summary>Tells whether a repo-relative path is protected. An entry that ends with a slash is a folder from the repo root, an entry with a slash inside is one exact path, and a plain name matches that file or folder name at any depth. A plain name may hold <c>*</c> for any characters, so <c>*.pem</c> matches every such file. Case does not count.</summary>
     public static bool IsProtected(string path, IEnumerable<string> protectedPaths)
     {
         string normalized = path.Replace('\\', '/');
@@ -692,7 +730,7 @@ public static class ChangedPaths
 
             return name.Contains('/')
                 ? normalized.Equals(name, StringComparison.OrdinalIgnoreCase)
-                : segments.Contains(name, StringComparer.OrdinalIgnoreCase);
+                : segments.Any(segment => FileSystemName.MatchesSimpleExpression(name, segment, ignoreCase: true));
         });
     }
 

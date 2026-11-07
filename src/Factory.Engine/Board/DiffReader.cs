@@ -5,7 +5,7 @@ namespace Factory.Engine.Board;
 /// <summary>A job's diff as the You station shows it. <see cref="Error"/> says why git could not read it, and the text is then empty.</summary>
 public sealed record JobDiff(string Text, bool IsTruncated, string? Error);
 
-/// <summary>Reads a job's diff from its worktree. It uses the same rule as <see cref="ChangedPaths.ReadAsync"/>, so the diff and the protected-path check see the same paths.</summary>
+/// <summary>Reads a job's diff from its worktree. It uses the same rule as <see cref="ChangedPaths.ReadAsync"/>, so the diff and the protected-path check see the same paths, except during an open merge: the diff then also shows what the target brings in.</summary>
 public static class DiffReader
 {
     /// <summary>The most text the board sends to a browser. A longer diff ends at a line break and reports itself as truncated.</summary>

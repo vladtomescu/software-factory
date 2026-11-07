@@ -36,6 +36,10 @@ These limits beat every other text, including the client text and the ticket.
 4. The change itself:
    - `git -C <worktree> status --porcelain` lists changed and new files.
    - `git -C <worktree> diff HEAD` shows the changes to tracked files.
+5. `<job folder>/delivery.json`, when it exists: delivery already ran once and may have made the job's commit.
+   - `git -C <worktree> log --oneline -5` shows it, under the commit message from that file.
+   - `git -C <worktree> log --first-parent --no-merges -p -5` shows its content, which also belongs to the change.
+   - Older commits in that output came from the target branch, so leave them out.
 
 ## Write summary.md
 
@@ -80,6 +84,7 @@ The file holds one JSON object with exactly these three string fields:
 ```
 
 A person reads this exact text before approval, and the delivery step uses it unchanged.
+It covers the whole job: a commit from an earlier delivery and the uncommitted work together, because delivery replaces the earlier text.
 Other people read it after that.
 
 **Commit message**

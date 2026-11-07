@@ -103,6 +103,12 @@ public sealed class StationRunnerTests : IDisposable
 
     private void Git(params string[] arguments)
     {
+        ChildProcessResult result = RunGit(arguments);
+        Assert.True(result.ExitCode == 0, $"git {string.Join(' ', arguments)} exited with {result.ExitCode}: {System.Text.Encoding.UTF8.GetString(result.Stderr)}");
+    }
+
+    private ChildProcessResult RunGit(params string[] arguments)
+    {
         ProcessStartInfo startInfo = new("git");
         startInfo.ArgumentList.Add("-C");
         startInfo.ArgumentList.Add(_worktree);
@@ -112,8 +118,29 @@ public sealed class StationRunnerTests : IDisposable
         }
 
         using CancellationTokenSource bound = new(Bound);
-        ChildProcessResult result = ChildProcess.RunAsync(startInfo, killOnClose: true, bound.Token).GetAwaiter().GetResult();
-        Assert.True(result.ExitCode == 0, $"git {string.Join(' ', arguments)} exited with {result.ExitCode}: {System.Text.Encoding.UTF8.GetString(result.Stderr)}");
+
+        return ChildProcess.RunAsync(startInfo, killOnClose: true, bound.Token).GetAwaiter().GetResult();
+    }
+
+    /// <summary>Leaves the job's branch in an open merge of main, the way a conflicted Sync does: both sides change code.txt, and main also moves the protected file.</summary>
+    private void OpenConflictedMerge(string? jobProtectedText = null, string targetProtectedText = "pins moved by the target\n")
+    {
+        File.WriteAllText(Path.Combine(_worktree, "code.txt"), "the job's code\n");
+        if (jobProtectedText is not null)
+        {
+            File.WriteAllText(Path.Combine(_worktree, ProtectedFile), jobProtectedText);
+        }
+
+        Git("add", "-A");
+        Commit("the job's commit");
+        Git("checkout", "-q", "main");
+        File.WriteAllText(Path.Combine(_worktree, "code.txt"), "the target's code\n");
+        File.WriteAllText(Path.Combine(_worktree, ProtectedFile), targetProtectedText);
+        Git("add", "-A");
+        Commit("target moved");
+        Git("checkout", "-q", "job");
+        Assert.NotEqual(0, RunGit("-c", "user.name=Test", "-c", "user.email=test@test.invalid", "merge", "--no-edit", "main").ExitCode);
+        Assert.Equal(0, RunGit("rev-parse", "--verify", "--quiet", "MERGE_HEAD").ExitCode);
     }
 
     private void NewJob()
@@ -436,6 +463,73 @@ public sealed class StationRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task RunGateAsync_OpenMerge_TheTargetsProtectedChangeDoesNotCount()
+    {
+        OpenConflictedMerge();
+
+        GateResult gate = await NewStation().RunGateAsync(JobInProgress());
+
+        Assert.Equal(GateOutcome.Passed, gate.Outcome);
+        Assert.Single(_checksCalls);
+    }
+
+    [Fact]
+    public async Task RunGateAsync_OpenMerge_TheJobsOwnConflictOnAProtectedPathCounts()
+    {
+        OpenConflictedMerge(jobProtectedText: "pins moved by the job\n");
+
+        GateResult gate = await NewStation().RunGateAsync(JobInProgress());
+
+        Assert.Equal(GateOutcome.Failed, gate.Outcome);
+        Assert.Contains(ProtectedFile, gate.Reason);
+        Assert.Empty(_checksCalls);
+    }
+
+    [Fact]
+    public async Task RunGateAsync_OpenMerge_AnEditOnTopOfTheTargetsProtectedChangeCounts()
+    {
+        OpenConflictedMerge();
+        File.WriteAllText(Path.Combine(_worktree, ProtectedFile), "pins moved by the builder\n");
+
+        GateResult gate = await NewStation().RunGateAsync(JobInProgress());
+
+        Assert.Equal(GateOutcome.Failed, gate.Outcome);
+        Assert.Contains(ProtectedFile, gate.Reason);
+    }
+
+    [Fact]
+    public async Task RunGateAsync_OpenMerge_ANewFileInAProtectedFolderCounts()
+    {
+        OpenConflictedMerge();
+        Directory.CreateDirectory(Path.Combine(_worktree, "locked"));
+        File.WriteAllText(Path.Combine(_worktree, "locked", "new.txt"), "new\n");
+
+        GateResult gate = await NewStation().RunGateAsync(JobInProgress());
+
+        Assert.Equal(GateOutcome.Failed, gate.Outcome);
+        Assert.Contains("locked/new.txt", gate.Reason);
+    }
+
+    [Fact]
+    public async Task RunGateAsync_OpenMerge_AProtectedChangeInTheJobsCommitWaitsForTheFinishedMerge()
+    {
+        OpenConflictedMerge(jobProtectedText: "pins moved by the job\n", targetProtectedText: "pins\n");
+
+        GateResult during = await NewStation().RunGateAsync(JobInProgress());
+
+        Assert.Equal(GateOutcome.Passed, during.Outcome);
+
+        File.WriteAllText(Path.Combine(_worktree, "code.txt"), "both sides' code\n");
+        Git("add", "-A");
+        Commit("finish the merge");
+
+        GateResult after = await NewStation().RunGateAsync(JobInProgress());
+
+        Assert.Equal(GateOutcome.Failed, after.Outcome);
+        Assert.Contains(ProtectedFile, after.Reason);
+    }
+
+    [Fact]
     public async Task RunGateAsync_UnknownTarget_IsAnEnvironmentFailure()
     {
         GateResult gate = await NewStation().RunGateAsync(JobInProgress() with { TargetBranch = "no-such-branch" });
@@ -463,6 +557,22 @@ public sealed class StationRunnerTests : IDisposable
     [InlineData("src/build/ci.yml", "build/ci.yml", false)]
     [InlineData("build/ci.yml", "./build/ci.yml", true)]
     [InlineData("code.txt", "tests/", false)]
+    [InlineData(".env", ".env", true)]
+    [InlineData("src/app/.env", ".env", true)]
+    [InlineData(".env.local", ".env.*", true)]
+    [InlineData("src/app/.env.production", ".env.*", true)]
+    [InlineData(".env", ".env.*", false)]
+    [InlineData("my.env.local", ".env.*", false)]
+    [InlineData("deploy/site.pem", "*.pem", true)]
+    [InlineData("SITE.PEM", "*.pem", true)]
+    [InlineData("site.pem.txt", "*.pem", false)]
+    [InlineData("certs/site.pfx", "*.pfx", true)]
+    [InlineData("src/app/signing.key", "*.key", true)]
+    [InlineData("src/app/ApiKey.cs", "*.key", false)]
+    [InlineData("src/app/keys/data.xml", "keys", true)]
+    [InlineData("keys/data.xml", "keys", true)]
+    [InlineData("src/app/monkeys/data.xml", "keys", false)]
+    [InlineData("build/x.pem", "build/*.pem", false)]
     public void IsProtected_Entry_MatchesItsKindOfPath(string path, string entry, bool expected)
     {
         Assert.Equal(expected, ChangedPaths.IsProtected(path, [entry]));

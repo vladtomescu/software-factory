@@ -60,7 +60,9 @@
       "Write({jobFolder}/summary.md)",
       "Write({jobFolder}/delivery.json)",
       "Bash(git -C {worktree} status --porcelain)",
-      "Bash(git -C {worktree} diff HEAD)"
+      "Bash(git -C {worktree} diff HEAD)",
+      "Bash(git -C {worktree} log --oneline -5)",
+      "Bash(git -C {worktree} log --first-parent --no-merges -p -5)"
     ],
     "findings-writer": [
       "Read",
