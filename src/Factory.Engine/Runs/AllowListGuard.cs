@@ -41,7 +41,7 @@ public static class AllowListGuard
         int open = rule.IndexOf('(');
         tool = open < 0 ? rule : rule[..open];
         argument = string.Empty;
-        if (tool.Length == 0 || !tool.All(character => char.IsAsciiLetterOrDigit(character) || character == '_'))
+        if (tool.Length == 0 || !tool.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-'))
         {
             return false;
         }

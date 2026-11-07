@@ -143,6 +143,7 @@ public static class RefusedAllowRules
     [
         "Read",
         "Grep",
+        "mcp__some-server__some_tool",
         "Bash(dotnet test:*)",
         "PowerShell(dotnet --version)",
         "Write({jobFolder}/spec.md)",
