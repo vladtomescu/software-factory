@@ -40,6 +40,9 @@ public abstract record JobMove
 
     public sealed record ChangeClosed(string Reason) : JobMove;
 
+    /// <summary>The merged change reached a release, as the client's release script read it.</summary>
+    public sealed record Released : JobMove;
+
     public sealed record Park(ParkReason For, string Reason, bool IsLoginFailure = false) : JobMove;
 
     public sealed record BlockersDone : JobMove;
@@ -92,6 +95,7 @@ public sealed class JobStateMachine
             JobMove.ChangeOpened opened when IsActiveAt(job, Station.Deliver) => job with { ChangeUrl = opened.Url, ChangeNextStep = opened.NextStep, IsDeliveryPending = false, Reason = null },
             JobMove.ChangeMerged when HasOpenChange(job) => Enter(job, Station.Merged) with { ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false },
             JobMove.ChangeClosed closed when HasOpenChange(job) => job with { Station = Station.You, ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false, Reason = closed.Reason, ChangeUrl = null, ChangeNextStep = null },
+            JobMove.Released when job is { Station: Station.Merged, IsReleased: false } => job with { IsReleased = true },
             JobMove.Park park when CanPark(job, park.For) => job with { ParkedFor = park.For, Reason = park.Reason, IsLoginFailure = park.IsLoginFailure },
             JobMove.BlockersDone when job.ParkedFor is ParkReason.Blocker => Unpark(job),
             JobMove.Answer when job.ParkedFor is ParkReason.Question or ParkReason.Command => Unpark(job),

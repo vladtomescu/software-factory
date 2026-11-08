@@ -64,7 +64,10 @@ public sealed class FactoryHost : BackgroundService
         Stations = new StationRunner(config, Store, machine, runner, scripts.PrepareAsync, scripts.ChecksAsync, commonAgentsFolder);
         Actions = new JobActionService(config, Store, scripts.RunJobActionAsync, _timings.ChangePoll, _work.ContainsKey);
         Delivery = new DeliveryService(Store, machine, Stations, scripts.DeliverAsync, scripts.ChangeStateAsync, scripts.CleanupAsync, Queue.PollAsync, Actions.StopIfJobMovedOnAsync);
+        Releases = new ReleaseService(Store, machine, config.ReleaseScript is null ? null : scripts.ReleaseStateAsync, TimeSpan.FromMinutes(config.ReleasePollMinutes));
     }
+
+    public ReleaseService Releases { get; }
 
     public JobStore Store { get; }
 
@@ -152,7 +155,17 @@ public sealed class FactoryHost : BackgroundService
         }
 
         StartDeliveries(cancellationToken);
+        StartReleaseChecks(now, cancellationToken);
         StartStations(cancellationToken);
+    }
+
+    /// <summary>A release check reads the code host, so it runs as tracked work and the loop goes on. Each job waits the client's release interval between two checks.</summary>
+    private void StartReleaseChecks(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        foreach (JobRecord job in Releases.GetDueChecks(now).Where(job => IsFree(job.Id)))
+        {
+            StartWork(job.Id, holdsSlot: false, token => Releases.CheckAsync(job.Id, token), cancellationToken);
+        }
     }
 
     private void RemoveFinishedWork()

@@ -1081,6 +1081,60 @@ public sealed class DeliveryServiceTests : IDisposable
         Assert.Throws<IllegalJobMoveException>(() => _service.Resync(JobId));
     }
 
+    [Fact]
+    public async Task MergeAsync_WaitsForMerge_RunsTheScriptOnceAndLeavesTheMoveToThePoll()
+    {
+        WithOpenChange();
+        List<string> folders = [];
+
+        JobRecord job = await _service.MergeAsync(JobId, (folder, _) =>
+        {
+            folders.Add(folder);
+
+            return Task.FromResult(Script(0, """{"change":"merged"}"""));
+        }).WaitAsync(Bound);
+
+        Assert.Equal([JobFolder], folders);
+        Assert.Equal(Station.Deliver, job.Station);
+        Assert.Equal(Station.Deliver, Saved.Station);
+        Assert.Empty(_events);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task MergeAsync_ScriptFails_IsRefusedWithItsText(int exitCode)
+    {
+        WithOpenChange();
+
+        JobActionRefusedException ex = await Assert.ThrowsAsync<JobActionRefusedException>(() =>
+            _service.MergeAsync(JobId, (_, _) => Task.FromResult(Script(exitCode, stderr: "The code host refused: SHA does not match\n"))).WaitAsync(Bound));
+
+        Assert.Contains("The code host refused: SHA does not match", ex.Message);
+        Assert.Contains($"exit code {exitCode}", ex.Message);
+        Assert.Equal(ChangeUrl, Saved.ChangeUrl);
+    }
+
+    [Fact]
+    public async Task MergeAsync_DeliveryPendingOrNoChange_IsRefusedAndRunsNothing()
+    {
+        int calls = 0;
+        Task<ScriptResult> Merge(string folder, CancellationToken token)
+        {
+            calls++;
+
+            return Task.FromResult(Script(0));
+        }
+
+        WithOpenChange();
+        _service.Resync(JobId);
+        await Assert.ThrowsAsync<JobActionRefusedException>(() => _service.MergeAsync(JobId, Merge).WaitAsync(Bound));
+        AtYou();
+        await Assert.ThrowsAsync<JobActionRefusedException>(() => _service.MergeAsync(JobId, Merge).WaitAsync(Bound));
+
+        Assert.Equal(0, calls);
+    }
+
     [Theory]
     [InlineData("merged", Station.Merged)]
     [InlineData("closed", Station.You)]

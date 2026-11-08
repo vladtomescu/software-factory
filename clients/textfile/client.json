@@ -73,6 +73,7 @@
   "protectedPaths": [".git/", "tests/"],
   "repoTargets": { "scratch": "main" },
   "displayNames": { "ticket": "ticket", "change": "change" },
+  "boardTitle": "Text file board",
   "panels": [
     {
       "name": "ticket-digest",

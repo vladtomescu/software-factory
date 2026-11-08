@@ -20,7 +20,7 @@ public sealed record AgentRunRequest
 
     public required string Model { get; init; }
 
-    /// <summary>Tool allow-rules of the role. The texts <c>{worktree}</c> and <c>{jobFolder}</c> in a rule become those paths with forward slashes.</summary>
+    /// <summary>Tool allow-rules of the role. The texts <c>{worktree}</c> and <c>{jobFolder}</c> in a rule become those paths with forward slashes. They do the same inside <see cref="McpConfigFile"/> and <see cref="SettingsFile"/>.</summary>
     public required IReadOnlyList<string> AllowList { get; init; }
 
     /// <summary>The client's tool deny-rules. They reach Claude unchanged and win over any allow rule.</summary>
@@ -28,6 +28,12 @@ public sealed record AgentRunRequest
 
     /// <summary>One extra line for this run, appended to the prompt. Null adds nothing.</summary>
     public string? TaskNote { get; init; }
+
+    /// <summary>The client's MCP server file for this role. The run loads only these servers. Null loads none of the client's servers.</summary>
+    public string? McpConfigFile { get; init; }
+
+    /// <summary>The client's settings file for this role, for example with hooks. Null adds none.</summary>
+    public string? SettingsFile { get; init; }
 
     /// <summary>The run and its child processes end after this time.</summary>
     public required TimeSpan TimeLimit { get; init; }

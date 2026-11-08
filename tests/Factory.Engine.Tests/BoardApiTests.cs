@@ -442,6 +442,135 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
+    public async Task GetState_ClientNamesBoardAndMergeScript_ShowsTheTitleAndOffersMerge()
+    {
+        JsonElement state = await GetJsonAsync("/api/state");
+
+        Assert.Equal("Test board", state.GetProperty("boardTitle").GetString());
+        Assert.True(state.GetProperty("canMerge").GetBoolean());
+    }
+
+    [Fact]
+    public async Task GetState_MergedJob_IsWrappingUpUntilItsCleanupMarkerExists()
+    {
+        string pending = AddJob("wrap-1", Station.Merged, job => job with { ChangeUrl = "https://code.test/change/w1" });
+        File.WriteAllText(Path.Combine(pending, "exit.txt"), "2");
+        string done = AddJob("wrap-2", Station.Merged, job => job with { ChangeUrl = "https://code.test/change/w2" });
+        File.WriteAllText(Path.Combine(done, DeliveryService.CleanupFileName), "done");
+        AddJob("wrap-3", Station.Build);
+
+        JsonElement[] jobs = [.. (await GetJsonAsync("/api/state")).GetProperty("jobs").EnumerateArray()];
+
+        Assert.True(jobs.Single(job => job.GetProperty("id").GetString() == "wrap-1").GetProperty("isWrappingUp").GetBoolean());
+        Assert.False(jobs.Single(job => job.GetProperty("id").GetString() == "wrap-2").GetProperty("isWrappingUp").GetBoolean());
+        Assert.False(jobs.Single(job => job.GetProperty("id").GetString() == "wrap-3").GetProperty("isWrappingUp").GetBoolean());
+    }
+
+    [Fact]
+    public async Task GetState_ReleasedJob_LeavesTheBoardAndKeepsItsOwnPage()
+    {
+        string folder = AddJob("rel-1", Station.Merged, job => job with { ChangeUrl = "https://code.test/change/r1", IsReleased = true });
+        File.WriteAllText(Path.Combine(folder, DeliveryService.CleanupFileName), "done");
+
+        JsonElement[] jobs = [.. (await GetJsonAsync("/api/state")).GetProperty("jobs").EnumerateArray()];
+        HttpResponseMessage page = await _client.GetAsync("/api/jobs/rel-1");
+
+        Assert.DoesNotContain(jobs, job => job.GetProperty("id").GetString() == "rel-1");
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.True(Directory.Exists(folder));
+    }
+
+    [Fact]
+    public async Task Loop_MergedJobWithItsWrapUpDone_StaysUntilTheReleaseScriptSaysReleased()
+    {
+        string folder = AddJob("rel-2", Station.Merged, job => job with { ChangeUrl = "https://code.test/change/r2" });
+        File.WriteAllText(Path.Combine(folder, "released.txt"), "yes");
+        File.WriteAllText(Path.Combine(folder, DeliveryService.CleanupFileName), "done");
+        AddJob("rel-3", Station.Merged, job => job with { ChangeUrl = "https://code.test/change/r3" });
+        File.WriteAllText(Path.Combine(_factory.Host.Store.GetJobFolder("rel-3"), DeliveryService.CleanupFileName), "done");
+
+        bool released = SpinWait.SpinUntil(() => _factory.Host.Store.Load("rel-2")!.IsReleased, TestProcesses.Bound);
+        JsonElement[] jobs = [.. (await GetJsonAsync("/api/state")).GetProperty("jobs").EnumerateArray()];
+
+        Assert.True(released, "The loop never released the job.");
+        Assert.DoesNotContain(jobs, job => job.GetProperty("id").GetString() == "rel-2");
+        JsonElement waiting = jobs.Single(job => job.GetProperty("id").GetString() == "rel-3");
+        Assert.Equal("Merged", waiting.GetProperty("station").GetString());
+        Assert.False(waiting.GetProperty("isReleased").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Merge_JobWaitsForMerge_RunsTheMergeScriptAndLeavesTheMoveToThePoll()
+    {
+        string folder = AddJob("merge-1", Station.Deliver, job => job with { ChangeUrl = "https://code.test/change/m1", ChangeNextStep = "merge m1" });
+
+        HttpResponseMessage response = await _client.PostAsync("/api/jobs/merge-1/merge", null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("Deliver", (await ReadJsonAsync(response)).GetProperty("station").GetString());
+        Assert.True(File.Exists(Path.Combine(folder, "merged.txt")));
+    }
+
+    [Fact]
+    public async Task Merge_ScriptRefuses_ReturnsConflictWithItsReason()
+    {
+        string folder = AddJob("merge-2", Station.Deliver, job => job with { ChangeUrl = "https://code.test/change/m2", ChangeNextStep = "merge m2" });
+        File.WriteAllText(Path.Combine(folder, "merge-refusal.txt"), "SHA does not match HEAD of source branch");
+
+        HttpResponseMessage response = await _client.PostAsync("/api/jobs/merge-2/merge", null);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        string error = (await ReadJsonAsync(response)).GetProperty("error").GetString()!;
+        Assert.Contains("The merge did not happen", error);
+        Assert.Contains("SHA does not match HEAD of source branch", error);
+        Assert.False(File.Exists(Path.Combine(folder, "merged.txt")));
+    }
+
+    [Fact]
+    public async Task Merge_JobDoesNotWaitForMerge_ReturnsConflictAndRunsNothing()
+    {
+        string atYou = AddJob("merge-3", Station.You, job => job with { ChangeUrl = "https://code.test/change/m3", ChangeNextStep = "merge m3" });
+        string noNextStep = AddJob("merge-4", Station.Deliver, job => job with { ChangeUrl = "https://code.test/change/m4" });
+
+        HttpResponseMessage first = await _client.PostAsync("/api/jobs/merge-3/merge", null);
+        HttpResponseMessage second = await _client.PostAsync("/api/jobs/merge-4/merge", null);
+
+        Assert.Equal(HttpStatusCode.Conflict, first.StatusCode);
+        Assert.Contains("does not wait for a merge", (await ReadJsonAsync(first)).GetProperty("error").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+        Assert.False(File.Exists(Path.Combine(atYou, "merged.txt")));
+        Assert.False(File.Exists(Path.Combine(noNextStep, "merged.txt")));
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/api/jobs/merge-unknown/merge", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Merge_ForeignOrigin_ReturnsForbiddenAndRunsNothing()
+    {
+        string folder = AddJob("merge-5", Station.Deliver, job => job with { ChangeUrl = "https://code.test/change/m5", ChangeNextStep = "merge m5" });
+
+        HttpResponseMessage foreign = await SendAsync(HttpMethod.Post, "/api/jobs/merge-5/merge", ("Origin", "http://evil.test"));
+        HttpResponseMessage crossSite = await SendAsync(HttpMethod.Post, "/api/jobs/merge-5/merge", ("Sec-Fetch-Site", "cross-site"));
+
+        Assert.Equal(HttpStatusCode.Forbidden, foreign.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, crossSite.StatusCode);
+        Assert.False(File.Exists(Path.Combine(folder, "merged.txt")));
+    }
+
+    [Fact]
+    public async Task Board_ServedPages_UseTheTitleTheMergeRouteAndTheWorkingLabel()
+    {
+        string index = await _client.GetStringAsync("/");
+        string jobScript = await _client.GetStringAsync("/job.js");
+
+        Assert.Contains("state.boardTitle", index);
+        Assert.Contains(".working-label", index);
+        Assert.Contains("prefers-reduced-motion", index);
+        Assert.Contains("'/merge'", jobScript);
+        Assert.Contains("window.confirm(", jobScript);
+        Assert.Contains("working-label", jobScript);
+    }
+
+    [Fact]
     public async Task JobAction_ConfiguredName_RunsClientScriptForTheJob()
     {
         string folder = AddJob("action-1", Station.You);

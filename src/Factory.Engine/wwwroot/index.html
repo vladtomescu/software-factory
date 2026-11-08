@@ -3,25 +3,35 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#1c1730">
+<meta name="theme-color" content="#181818">
 <title>Factory board</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
-  /* Night shift: violet dark, and one sodium lamp. Amber always means "this waits on you". */
+  /* Neutral dark greys for a page that stays open all day. The clay accent always means "this waits on you". */
   :root {
     color-scheme: dark;
-    --night: #1c1730;
-    --floor: #27213f;
-    --raised: #332b50;
-    --line: #4a4070;
-    --chalk: #f3effb;
-    --dust: #b9b0d2;
-    --lamp: #ffc23d;
-    --lamp-ink: #241a05;
-    --proof: #62ddbe;
-    --alarm: #ff94a7;
-    --alarm-floor: #47233f;
+    --night: #181818;
+    --well: #1f1f1f;
+    --floor: #252525;
+    --raised: #303030;
+    --line: #3f3f3f;
+    --chalk: #f1f0ec;
+    --dust: #c2c0b6;
+    --muted: #9c9a92;
+    --tick: #6b6a66;
+    --accent: #d97757;
+    --accent-line: #a0614a;
+    --proof: #84bd93;
+    --work: #8fb3d6;
+    --calm: #b8ad96;
+    --calm-cell: #6f6a5e;
+    --alarm: #e98f82;
+    --alarm-floor: #38231f;
+    --diff-add: #1e3123;
+    --diff-add-text: #c0e2c6;
+    --diff-del: #3d2420;
+    --diff-del-text: #f0c6be;
     --display: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Avenir Next", "Segoe UI", system-ui, sans-serif;
     --text: "Segoe UI Variable Text", "Segoe UI", -apple-system, Roboto, system-ui, sans-serif;
     --code: "Cascadia Code", Consolas, ui-monospace, Menlo, "Roboto Mono", monospace;
@@ -44,7 +54,7 @@
 
   a { color: inherit; text-underline-offset: 3px; }
 
-  :focus-visible { outline: 3px solid var(--lamp); outline-offset: 2px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   code { font: .875em/1.5 var(--code); overflow-wrap: anywhere; }
 
@@ -67,7 +77,7 @@
     text-decoration-thickness: 2px;
   }
 
-  .home:hover { text-decoration-color: var(--lamp); }
+  .home:hover { text-decoration-color: var(--accent); }
 
   .gauges { display: flex; flex-wrap: wrap; gap: 4px 26px; }
 
@@ -164,7 +174,7 @@
   /* The line */
   .line { display: flex; align-items: stretch; }
 
-  .station { flex: 1 1 0; min-width: 0; padding: 0 6px; }
+  .station { flex: 1 1 0; min-width: 0; padding: 0 8px; }
 
   .station-empty { flex: 0 0 92px; }
 
@@ -175,7 +185,7 @@
     justify-content: space-between;
     align-items: baseline;
     gap: 0 8px;
-    margin: 0 -6px 12px;
+    margin: 0 -8px 12px;
     padding: 16px 8px 0;
     border-top: 2px solid var(--line);
     font: 600 18px/1.2 var(--display);
@@ -196,38 +206,33 @@
 
   .station.has-jobs .station-head::before { background: var(--dust); border-color: var(--dust); }
 
-  .station-empty .station-head { color: var(--dust); font-weight: 400; font-size: 16px; }
+  .station-empty .station-head { color: var(--muted); font-weight: 400; font-size: 16px; }
 
-  .count { font-weight: 400; font-variant-numeric: tabular-nums; color: var(--dust); }
+  .count { font-weight: 400; font-variant-numeric: tabular-nums; color: var(--muted); }
 
   .bay-note { margin-bottom: 12px; color: var(--dust); font-size: 14px; }
 
-  /* The one lit bay on a dark floor, lit only while a job waits there. */
+  /* A thin frame while a job waits at You. Its border plus padding equal the other stations' padding, so every station with jobs keeps the same width. Its top border lies on the rail. */
   .station-you.has-jobs {
-    position: relative;
-    z-index: 1;
-    flex-grow: 1.55;
-    margin: -14px 10px;
-    padding: 14px 12px 16px;
-    border-radius: 12px;
-    background: var(--lamp);
-    color: var(--lamp-ink);
-    box-shadow: 0 0 80px 12px rgba(255, 194, 61, .2);
+    align-self: flex-start;
+    padding: 0 7px 8px;
+    border: 1px solid var(--accent-line);
+    border-radius: 10px;
+    background: var(--well);
   }
 
   .station-you.has-jobs .station-head {
     margin: 0 0 2px;
-    padding: 0;
+    padding: 16px 1px 0;
     border: 0;
-    font-size: 30px;
-    line-height: 1.1;
+    color: var(--accent);
   }
 
-  .station-you.has-jobs .station-head::before { display: none; }
-
-  .station-you.has-jobs .count { color: inherit; }
-
-  .station-you.has-jobs .bay-note { color: inherit; font-weight: 600; }
+  .station-you.has-jobs .station-head::before {
+    left: 11px;
+    background: var(--accent);
+    border-color: var(--accent);
+  }
 
   .cards { display: flex; flex-direction: column; gap: 8px; }
 
@@ -246,10 +251,6 @@
 
   .card:hover { background: var(--raised); }
 
-  .station-you.has-jobs :focus-visible { outline-color: var(--lamp-ink); }
-
-  .station-you.has-jobs .card :focus-visible { outline-color: var(--lamp); }
-
   .card-title {
     font: 600 16px/1.25 var(--display);
     text-decoration: none;
@@ -267,7 +268,10 @@
 
   .card-facts { display: flex; flex-wrap: wrap; gap: 0 12px; }
 
-  .card-state { font-weight: 600; color: var(--proof); }
+  /* An agent or a script works on the job. The label pulses slowly, and a job that waits keeps plain text. */
+  .working-label { font-weight: 600; color: var(--work); animation: working-label 2s ease-in-out infinite; }
+
+  @keyframes working-label { 50% { opacity: .5; } }
 
   .card-kind { font-weight: 600; color: var(--dust); }
 
@@ -283,10 +287,7 @@
 
   .card-waits {
     align-self: flex-start;
-    padding: 1px 8px;
-    border-radius: 4px;
-    background: var(--lamp);
-    color: var(--lamp-ink);
+    color: var(--accent);
     font-weight: 600;
   }
 
@@ -297,7 +298,6 @@
     background: var(--floor);
     font: 13px/1.5 var(--code);
     overflow-wrap: anywhere;
-    user-select: all;
   }
 
   .card-proof { display: flex; flex-direction: column; gap: 7px; }
@@ -310,22 +310,22 @@
 
   .card:hover .ticks i { background: var(--line); }
 
-  .ticks .passed, .card:hover .ticks .passed { background: var(--dust); }
+  .ticks .passed, .card:hover .ticks .passed { background: var(--tick); }
 
-  .ticks .here, .card:hover .ticks .here { background: var(--chalk); }
+  .ticks .here, .card:hover .ticks .here { background: var(--dust); }
 
-  .ticks .working, .card:hover .ticks .working { background: var(--proof); animation: lamp 1.6s ease-in-out infinite; }
+  .ticks .working, .card:hover .ticks .working { background: var(--proof); animation: working 1.6s ease-in-out infinite; }
 
-  @keyframes lamp { 50% { opacity: .35; } }
+  @keyframes working { 50% { opacity: .35; } }
 
   @media (prefers-reduced-motion: reduce) {
-    .ticks .working, .card:hover .ticks .working { animation: none; }
+    .ticks .working, .card:hover .ticks .working, .working-label { animation: none; }
   }
 
   /* What has proof: one cell per criterion. */
   .proof-cells { display: grid; gap: 3px; }
 
-  .proof-cells i { height: 8px; border-radius: 2px; background: var(--lamp); }
+  .proof-cells i { height: 6px; border-radius: 2px; background: var(--calm-cell); }
 
   .proof-cells .proven { background: var(--proof); }
 
@@ -339,6 +339,13 @@
   .lane-head { margin-bottom: 10px; font: 600 18px/1.2 var(--display); }
 
   .lane-cards { display: flex; flex-direction: column; gap: 10px; }
+
+  /* Parked takes the width, and the merged jobs sit beside it as a short list. */
+  .lanes-row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 0 32px; align-items: start; }
+
+  .merged-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.4; }
+
+  .merged-list li { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 6px 0 6px 10px; border-left: 3px solid var(--line); min-width: 0; }
 
   .empty-note { color: var(--dust); }
 
@@ -391,13 +398,15 @@
 
     .station-you { order: -1; }
 
-    .station-you.has-jobs { flex: 1 1 100%; margin: 0 0 6px; padding: 14px 12px; }
+    .station-you.has-jobs { flex: 1 1 100%; margin: 0 0 6px; padding: 0 12px 12px; }
 
     .station-empty { order: 1; flex: 1 1 22%; padding-right: 12px; }
 
     .station-empty .station-head { margin: 0; font-size: 15px; }
 
     .lane { margin-top: 30px; }
+
+    .lanes-row { grid-template-columns: minmax(0, 1fr); }
 
     .bay { grid-template-columns: minmax(0, 1fr); padding: 12px; }
 
@@ -433,10 +442,16 @@
 <div id="banners" aria-live="polite"></div>
 <main>
   <div id="line" class="line"></div>
-  <section class="lane" aria-labelledby="parked-head">
-    <h2 id="parked-head" class="lane-head">Parked <span id="parked-count" class="count"></span></h2>
-    <div id="parked-cards" class="lane-cards"></div>
-  </section>
+  <div class="lanes-row">
+    <section class="lane" aria-labelledby="parked-head">
+      <h2 id="parked-head" class="lane-head">Parked <span id="parked-count" class="count"></span></h2>
+      <div id="parked-cards" class="lane-cards"></div>
+    </section>
+    <section class="lane" aria-labelledby="merged-head">
+      <h2 id="merged-head" class="lane-head">Merged, not released <span id="merged-count" class="count"></span></h2>
+      <ul id="merged-list" class="merged-list"></ul>
+    </section>
+  </div>
   <section id="rejected-lane" class="lane" aria-labelledby="rejected-head" hidden>
     <h2 id="rejected-head" class="lane-head">Rejected <span id="rejected-count" class="count"></span></h2>
     <div id="rejected-cards" class="lane-cards"></div>
@@ -445,9 +460,9 @@
 <script>
 'use strict';
 
-const BOARD_TITLE = 'Factory board';
+const DEFAULT_BOARD_TITLE = 'Factory board';
 const POLL_MILLISECONDS = 3000;
-const STATIONS = ['Queue', 'Spec', 'Build', 'Verify', 'Review', 'You', 'Deliver', 'Merged'];
+const STATIONS = ['Queue', 'Spec', 'Build', 'Verify', 'Review', 'You', 'Deliver'];
 const AGENT_STATIONS = ['Spec', 'Build', 'Verify', 'Review'];
 const FINDINGS_PAUSE_PREFIX = 'The findings run waits for a usage limit or a login';
 
@@ -508,6 +523,12 @@ function waitsForAnswer(job) {
 
 function waitsForMerge(job) {
   return !job.isRejected && !job.parkedFor && job.station === 'Deliver' && Boolean(job.changeUrl) && !job.isDeliveryPending;
+}
+
+/** An agent or a client script works on the job at this moment: an agent station, a delivery with its gate, or the findings run after a merge. */
+function isWorking(job) {
+  if (job.parkedFor || job.isRejected || job.fault) return false;
+  return isAtWork(job) || job.isDeliveryPending || (job.station === 'Merged' && job.isWrappingUp && !job.problem);
 }
 
 function waitsForLogin(job) {
@@ -575,9 +596,9 @@ function proofSlot(job) {
 function stationCard(job) {
   const card = element('article', 'card');
   card.append(jobTitle(job), ticketLine(job), job.station === 'You' ? proofSlot(job) : progressBar(job));
-  if (isAtWork(job)) card.append(element('p', 'card-state', 'Agent at work'));
+  if (isAtWork(job)) card.append(element('p', 'working-label', 'Agent at work'));
   if (waitsForMerge(job)) card.append(element('p', 'card-waits', 'Waits for your merge'));
-  if (job.isDeliveryPending) card.append(element('p', 'card-kind', 'Delivering'));
+  if (job.isDeliveryPending) card.append(element('p', isWorking(job) ? 'working-label' : 'card-kind', 'Delivering'));
   if (job.targetMoved) card.append(element('p', 'card-alert', 'Target branch moved'));
   if (job.reason) card.append(element('p', 'card-note', clientWords(job.reason)));
   if (job.changeUrl) card.append(changeLink(job));
@@ -616,6 +637,16 @@ function parkedCard(job) {
   const bay = element('article', 'bay');
   bay.append(bayColumn(jobTitle(job), ticketLine(job)), why, bayColumn(facts));
   return bay;
+}
+
+/** A merged job waits here until its change reaches a release. The findings run and the cleanup still run in this list. */
+function mergedItem(job) {
+  const item = element('li');
+  item.append(jobTitle(job), ticketLine(job));
+  if (isWorking(job)) item.append(element('p', 'working-label', 'Findings run'));
+  if (job.changeUrl) item.append(changeLink(job));
+  item.append(...jobAlerts(job));
+  return item;
 }
 
 function rejectedCard(job) {
@@ -757,6 +788,11 @@ function renderLanes(jobs) {
   if (parkedCards.length === 0) parkedCards.push(element('p', 'empty-note', 'No job is parked.'));
   document.getElementById('parked-cards').replaceChildren(...parkedCards);
   document.getElementById('parked-count').textContent = parked.length;
+  const merged = jobs.filter(job => job.station === 'Merged' && !job.isReleased);
+  const mergedItems = merged.map(mergedItem);
+  if (mergedItems.length === 0) mergedItems.push(element('li', 'empty-note', 'Nothing waits for a release.'));
+  document.getElementById('merged-list').replaceChildren(...mergedItems);
+  document.getElementById('merged-count').textContent = merged.length;
   document.getElementById('rejected-lane').hidden = rejected.length === 0;
   document.getElementById('rejected-cards').replaceChildren(...rejected.map(rejectedCard));
   document.getElementById('rejected-count').textContent = rejected.length;
@@ -769,8 +805,10 @@ function render(state) {
   renderGauges(state.jobs);
   renderStations(state);
   renderLanes(state.jobs);
+  const title = state.boardTitle || DEFAULT_BOARD_TITLE;
+  document.querySelector('.home').textContent = title;
   const waiting = state.jobs.filter(waitsOnReader).length;
-  document.title = waiting > 0 ? `(${waiting}) ${BOARD_TITLE}` : BOARD_TITLE;
+  document.title = waiting > 0 ? `(${waiting}) ${title}` : title;
   if (focusKey) document.querySelector(`[data-key="${CSS.escape(focusKey)}"]`)?.focus();
 }
 
@@ -828,7 +866,7 @@ async function pollForever() {
   setTimeout(pollForever, POLL_MILLISECONDS);
 }
 
-window.board = { get state() { return boardState; }, refresh, post, clientWords, element, capitalize, isWebAddress, waitsOnReader };
+window.board = { get state() { return boardState; }, refresh, post, clientWords, element, capitalize, isWebAddress, waitsOnReader, waitsForMerge, isWorking };
 
 buildLine();
 watchStartForm();

@@ -179,6 +179,65 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    public void BuildArguments_RunFiles_LoadOnlyTheRoleServersAndItsSettings()
+    {
+        IReadOnlyList<string> arguments = ClaudeRunner.BuildArguments(CreateRequest(), "prompt.md", "C:/job/mcp-config-1.json", "C:/job/settings-1.json");
+
+        int sources = arguments.ToList().IndexOf("--setting-sources");
+        Assert.Equal(["project", "--mcp-config=C:/job/mcp-config-1.json", "--strict-mcp-config", "--settings", "C:/job/settings-1.json"], arguments.Skip(sources + 1).Take(5));
+        Assert.StartsWith("--add-dir=", arguments[sources + 6]);
+    }
+
+    [Fact]
+    public void BuildArguments_NoRunFiles_AddsNoMcpOrSettingsArgument()
+    {
+        IReadOnlyList<string> arguments = ClaudeRunner.BuildArguments(CreateRequest(), "prompt.md");
+
+        Assert.DoesNotContain(arguments, argument => argument.StartsWith("--mcp-config", StringComparison.Ordinal) || argument is "--strict-mcp-config" or "--settings");
+    }
+
+    [Fact]
+    public void ResolveRunFile_Placeholders_BecomeForwardSlashPaths()
+    {
+        string resolved = ClaudeRunner.ResolveRunFile("""{"command":"guard -JobFolder \"{jobFolder}\" -Worktree \"{worktree}\""}""", CreateRequest());
+
+        string jobSlashes = _jobFolder.Replace('\\', '/');
+        string worktreeSlashes = _worktree.Replace('\\', '/');
+        Assert.Equal($$"""{"command":"guard -JobFolder \"{{jobSlashes}}\" -Worktree \"{{worktreeSlashes}}\""}""", resolved);
+        using JsonDocument document = JsonDocument.Parse(resolved);
+    }
+
+    [Fact]
+    public async Task RunAsync_RunFiles_PassesResolvedCopiesAndDeletesThem()
+    {
+        string mcpSource = Path.Combine(_clientRoot, "verifier.mcp.json");
+        string settingsSource = Path.Combine(_clientRoot, "verifier.settings.json");
+        File.WriteAllText(mcpSource, """{"mcpServers":{}}""");
+        File.WriteAllText(settingsSource, """{"hooks":{"x":"{jobFolder}"}}""");
+
+        RunResult result = await CreateRunner().RunAsync(CreateRequest() with { McpConfigFile = mcpSource, SettingsFile = settingsSource });
+
+        string[] arguments = ReadArguments(ReadCapture());
+        Assert.Equal(RunOutcome.Succeeded, result.Outcome);
+        string mcpCopy = Assert.Single(arguments, argument => argument.StartsWith("--mcp-config=", StringComparison.Ordinal))["--mcp-config=".Length..];
+        string settingsCopy = arguments[Array.IndexOf(arguments, "--settings") + 1];
+        Assert.StartsWith(_jobFolder, mcpCopy);
+        Assert.StartsWith(_jobFolder, settingsCopy);
+        Assert.Contains("--strict-mcp-config", arguments);
+        Assert.Empty(Directory.GetFiles(_jobFolder));
+    }
+
+    [Fact]
+    public async Task RunAsync_RunFileMissing_ReturnsFailedAndLeavesNoFile()
+    {
+        RunResult result = await CreateRunner().RunAsync(CreateRequest() with { SettingsFile = Path.Combine(_clientRoot, "missing.json") });
+
+        Assert.Equal(RunOutcome.Failed, result.Outcome);
+        Assert.False(File.Exists(_capturePath));
+        Assert.Empty(Directory.GetFiles(_jobFolder));
+    }
+
+    [Fact]
     public async Task RunAsync_Always_StartsInTheClientRoot()
     {
         await CreateRunner().RunAsync(CreateRequest());

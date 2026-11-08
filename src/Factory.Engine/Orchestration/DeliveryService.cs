@@ -11,7 +11,7 @@ namespace Factory.Engine.Orchestration;
 public sealed class JobActionRefusedException(string message) : InvalidOperationException(message);
 
 /// <summary>Carries out his actions at the You station and everything up to the end of a job: the delivery, the state of the open change, the findings run, the cleanup and the release of blocked jobs.</summary>
-/// <remarks>The short actions only move the job, so the board can answer at once: the host then calls <see cref="DeliverAsync"/> for each job in <see cref="GetPendingDeliveries"/>, and on its interval <see cref="PollAsync"/> and <see cref="WrapUpAsync"/> for each job in <see cref="GetPendingWrapUps"/>. Merged accepts no moves, so the steps after a merge stay outside the state machine: a marker file in the job folder records each finished step, and <see cref="WrapUpAsync"/> repeats whatever has no marker yet. The findings run comes first, because the client's cleanup reads the list it writes.</remarks>
+/// <remarks>The short actions only move the job, so the board can answer at once: the host then calls <see cref="DeliverAsync"/> for each job in <see cref="GetPendingDeliveries"/>, and on its interval <see cref="PollAsync"/> and <see cref="WrapUpAsync"/> for each job in <see cref="GetPendingWrapUps"/>. Merged accepts only the release move of <see cref="ReleaseService"/>, so the steps after a merge stay outside the state machine: a marker file in the job folder records each finished step, and <see cref="WrapUpAsync"/> repeats whatever has no marker yet. The findings run comes first, because the client's cleanup reads the list it writes.</remarks>
 public sealed class DeliveryService
 {
     public const string FeedbackFileName = "feedback.md";
@@ -222,6 +222,49 @@ public sealed class DeliveryService
     public JobRecord Resync(string jobId)
     {
         return Move(jobId, new JobMove.Resync());
+    }
+
+    /// <summary>Tells whether the job's open change waits for his merge: it stands at Deliver with a next step, and no delivery is pending.</summary>
+    public static bool WaitsForMerge(JobRecord job)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+
+        return job is { Station: Station.Deliver, ParkedFor: null, IsRejected: false, IsDeliveryPending: false, ChangeUrl: not null, ChangeNextStep: not null };
+    }
+
+    /// <summary>Takes his Merge click: the client's merge script runs the merge command of the job's open change. The job stays where it stands, and the next poll of the change state moves it.</summary>
+    /// <param name="jobId">The job.</param>
+    /// <param name="merge">Calls the client's merge script. Pass <c>ClientScripts.MergeAsync</c>.</param>
+    /// <param name="cancellationToken">Ends the script.</param>
+    /// <exception cref="JobActionRefusedException">The job does not wait for his merge, another step holds it, or the script refused or failed. The message says why.</exception>
+    public async Task<JobRecord> MergeAsync(string jobId, Func<string, CancellationToken, Task<ScriptResult>> merge, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(merge);
+        if (!_busyJobs.TryAdd(jobId, 0))
+        {
+            throw new JobActionRefusedException($"Job {jobId} is busy at this moment. Try Merge again in a moment.");
+        }
+
+        try
+        {
+            JobRecord job = LoadJob(jobId);
+            if (!WaitsForMerge(job))
+            {
+                throw new JobActionRefusedException($"Job {jobId} does not wait for a merge, so Merge does nothing.");
+            }
+
+            ScriptResult result = await merge(_store.GetJobFolder(jobId), cancellationToken);
+            if (result.Outcome != ScriptOutcome.Success)
+            {
+                throw new JobActionRefusedException($"The merge did not happen. The merge script ended with exit code {result.ExitCode}: {result.Stderr.Trim()}");
+            }
+
+            return job;
+        }
+        finally
+        {
+            _busyJobs.TryRemove(jobId, out _);
+        }
     }
 
     /// <summary>Returns the jobs that wait for <see cref="DeliverAsync"/>, also after a restart.</summary>

@@ -55,6 +55,7 @@ public class JobStateMachineTests
         ["YouOpenChange"] = BuiltJob with { Station = Station.You, ChangeUrl = ChangeUrl },
         ["RejectedOpenChange"] = BuiltJob with { Station = Station.You, ChangeUrl = ChangeUrl, IsRejected = true },
         ["MergedOpenChange"] = BuiltJob with { Station = Station.Merged, ChangeUrl = ChangeUrl },
+        ["MergedReleased"] = BuiltJob with { Station = Station.Merged, ChangeUrl = ChangeUrl, IsReleased = true },
     };
 
     /// <summary>Every move the matrix tries, by name. A park counts once per reason, because each reason has its own legal stations.</summary>
@@ -74,6 +75,7 @@ public class JobStateMachineTests
         ["ChangeOpened"] = new JobMove.ChangeOpened("https://host.test/change/1", "Merge it"),
         ["ChangeMerged"] = new JobMove.ChangeMerged(),
         ["ChangeClosed"] = new JobMove.ChangeClosed("closed"),
+        ["Released"] = new JobMove.Released(),
         ["Park:Blocker"] = new JobMove.Park(ParkReason.Blocker, "waits"),
         ["Park:Question"] = new JobMove.Park(ParkReason.Question, "waits"),
         ["Park:Command"] = new JobMove.Park(ParkReason.Command, "waits"),
@@ -168,6 +170,9 @@ public class JobStateMachineTests
         [("YouOpenChange", "ChangeMerged")] = (Station.Merged, null, false),
         [("YouOpenChange", "ChangeClosed")] = (Station.You, null, false),
 
+        [("Merged", "Released")] = (Station.Merged, null, false),
+        [("MergedOpenChange", "Released")] = (Station.Merged, null, false),
+
         [("Rejected", "Retry")] = (Station.Queue, null, false),
         [("RejectedOpenChange", "Retry")] = (Station.Queue, null, false),
 
@@ -243,6 +248,16 @@ public class JobStateMachineTests
 
         Assert.Equal(typeof(JobMove).GetNestedTypes().Length, triedTypes.Count);
         Assert.Equal(Enum.GetValues<ParkReason>().Length, triedReasons.Count);
+    }
+
+    [Fact]
+    public void Apply_ReleasedAtMerged_MarksTheJobReleasedAndKeepsTheRest()
+    {
+        JobRecord merged = States["MergedOpenChange"];
+
+        JobRecord moved = _machine.Apply(merged, new JobMove.Released());
+
+        Assert.Equal(merged with { IsReleased = true }, moved);
     }
 
     [Fact]

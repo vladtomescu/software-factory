@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Factory.Engine.Board;
 
-/// <summary>A job as the board's card shows it.</summary>
+/// <summary>A job as the board's card shows it. <see cref="IsWrappingUp"/> is true while a merged job still owes its findings run or its cleanup. A job with <see cref="IsReleased"/> stays off the board's state, and only its own page shows it.</summary>
 public sealed record JobCard(
     string Id,
     string TicketId,
@@ -26,7 +26,9 @@ public sealed record JobCard(
     string? Problem,
     string? Fault,
     IReadOnlyList<string> DeniedCommands,
-    int RunCount);
+    int RunCount,
+    bool IsWrappingUp,
+    bool IsReleased);
 
 /// <summary>A manual ticket that waits for Start.</summary>
 public sealed record PendingTicket(string Id, string Url, string Title);
@@ -36,6 +38,7 @@ public sealed record JobFile(string Name, long Size, DateTime WrittenAt);
 
 public sealed record JobDetail(JobCard Job, IReadOnlyList<JobFile> Files, IReadOnlyList<JobActionView> Actions);
 
+/// <summary>The board's whole state. <see cref="CanMerge"/> is true when the client has a merge script, so the board offers Merge.</summary>
 public sealed record BoardState(
     DisplayNames DisplayNames,
     int Rounds,
@@ -44,7 +47,9 @@ public sealed record BoardState(
     IReadOnlyList<PanelSummary> Panels,
     IReadOnlyList<JobActionSummary> JobActions,
     string? LastPollError,
-    string? LastLoopError);
+    string? LastLoopError,
+    string BoardTitle,
+    bool CanMerge);
 
 /// <summary>A panel in the board's state. <see cref="Pause"/> is set when a usage limit or an expired login stopped the last run, and the board shows the banner from it.</summary>
 public sealed record PanelSummary(string Name, string Title, bool IsRunning, string? FileDate, string? Problem, RunOutcome? Pause);
@@ -112,6 +117,8 @@ public static class BoardApi
             ActAsync(factory, id, job => factory.Delivery.RejectAsync(job.Id, lifetime.ApplicationStopping)));
         api.MapPost("/jobs/{id}/retry", (string id, FactoryHost factory, IHostApplicationLifetime lifetime) =>
             ActAsync(factory, id, job => factory.Delivery.RetryAsync(job.Id, lifetime.ApplicationStopping)));
+        api.MapPost("/jobs/{id}/merge", (string id, FactoryHost factory, ClientConfig config, IHostApplicationLifetime lifetime) =>
+            ActAsync(factory, id, job => factory.Delivery.MergeAsync(job.Id, new ClientScripts(config).MergeAsync, lifetime.ApplicationStopping)));
         api.MapPost("/jobs/{id}/action/{name}", (string id, string name, FactoryHost factory, ClientConfig config, IHostApplicationLifetime lifetime) =>
             RunJobActionAsync(factory, config, id, name, start: true, lifetime.ApplicationStopping));
         api.MapPost("/jobs/{id}/action/{name}/stop", (string id, string name, FactoryHost factory, ClientConfig config, IHostApplicationLifetime lifetime) =>
@@ -130,7 +137,7 @@ public static class BoardApi
 
     private static BoardState GetState(FactoryHost factory, ClientConfig config, PanelService panels)
     {
-        List<JobCard> jobs = [.. factory.Store.LoadAll().Select(job => Card(factory, job))];
+        List<JobCard> jobs = [.. factory.Store.LoadAll().Where(job => !job.IsReleased).Select(job => Card(factory, job))];
         List<PendingTicket> pending = [.. factory.Queue.PendingManual.Select(ticket => new PendingTicket(ticket.Id, ticket.Url, ticket.Title))];
 
         return new BoardState(
@@ -141,7 +148,9 @@ public static class BoardApi
             [.. config.Panels.Select(panel => Summarize(panel, panels))],
             [.. config.JobActions.Select(action => new JobActionSummary(action.Surface, action.Name, action.Label))],
             factory.Queue.LastPollError,
-            factory.LastLoopError);
+            factory.LastLoopError,
+            config.BoardTitle,
+            config.MergeScript is not null);
     }
 
     private static IResult GetJob(string id, FactoryHost factory)
@@ -364,10 +373,12 @@ public static class BoardApi
             job.ChangeUrl,
             job.ChangeNextStep,
             factory.Delivery.IsTargetMoved(job.Id),
-            factory.Delivery.JobProblems.GetValueOrDefault(job.Id) ?? factory.Actions.Problems.GetValueOrDefault(job.Id),
+            factory.Delivery.JobProblems.GetValueOrDefault(job.Id) ?? factory.Actions.Problems.GetValueOrDefault(job.Id) ?? factory.Releases.Problems.GetValueOrDefault(job.Id),
             factory.JobFaults.TryGetValue(job.Id, out JobFault? fault) ? fault.Message : null,
             job.DeniedCommands,
-            CountRuns(folder));
+            CountRuns(folder),
+            job.Station == Station.Merged && !File.Exists(Path.Combine(folder, DeliveryService.CleanupFileName)),
+            job.IsReleased);
     }
 
     /// <summary>The first quoted line of <c>ticket.md</c> reads <c>&lt;id&gt;: &lt;title&gt;</c>. The id alone stands in when the file is missing.</summary>

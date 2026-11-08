@@ -55,9 +55,16 @@ public sealed partial record ClientConfig
     public const string ConfigFileName = "client.json";
     public const string ScriptsFolderName = "scripts";
     public const double DefaultScriptTimeLimitMinutes = 60;
+    public const string DefaultBoardTitle = "Factory board";
 
     private const string ScriptTimeLimitField = "scriptTimeLimitMinutes";
     private const string DenyRulesField = "denyRules";
+    private const string BoardTitleField = "boardTitle";
+    private const string MergeScriptField = "mergeScript";
+    private const string ReleaseScriptField = "releaseScript";
+    private const string ReleasePollField = "releasePollMinutes";
+
+    public const double DefaultReleasePollMinutes = 30;
 
     /// <summary>The six scripts every client provides.</summary>
     public static readonly IReadOnlyList<string> RequiredScripts =
@@ -138,6 +145,24 @@ public sealed partial record ClientConfig
 
     public IReadOnlyList<JobActionConfig> JobActions { get; init; } = [];
 
+    /// <summary>MCP server file per agent role, relative to the client folder. A role with a file loads only its servers. Optional in <c>client.json</c>.</summary>
+    public IReadOnlyDictionary<string, string> McpConfigs { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>Settings file per agent role, relative to the client folder, for example with hooks. Optional in <c>client.json</c>.</summary>
+    public IReadOnlyDictionary<string, string> SettingsFiles { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>The name in the board's page title and header. Optional in <c>client.json</c>.</summary>
+    public string BoardTitle { get; init; } = DefaultBoardTitle;
+
+    /// <summary>The script that merges a job's open change on his Merge click, relative to the client folder. Optional in <c>client.json</c>: without it the board offers no Merge button.</summary>
+    public string? MergeScript { get; init; }
+
+    /// <summary>The script that tells whether a merged job's change reached a release, relative to the client folder. Optional in <c>client.json</c>: without it a merged job leaves the board once its wrap-up ends.</summary>
+    public string? ReleaseScript { get; init; }
+
+    /// <summary>The minutes between two release checks of one merged job. The first check runs at once. Optional in <c>client.json</c>.</summary>
+    public double ReleasePollMinutes { get; init; } = DefaultReleasePollMinutes;
+
     /// <summary>The folder the config was loaded from.</summary>
     public string ClientFolder { get; init; } = string.Empty;
 
@@ -180,6 +205,8 @@ public sealed partial record ClientConfig
         config = config with { ClientFolder = folder, RootFolder = rootFolder };
         config.ValidateScripts();
         config.ValidatePanels();
+        config.ValidateRoleFiles(config.McpConfigs, "mcpConfigs");
+        config.ValidateRoleFiles(config.SettingsFiles, "settingsFiles");
 
         return config;
     }
@@ -223,6 +250,14 @@ public sealed partial record ClientConfig
         if (root[ScriptTimeLimitField] is not null && !(root[ScriptTimeLimitField] is JsonValue limit && limit.TryGetValue(out double minutes) && minutes > 0))
         {
             throw new ClientConfigException($"Client config field '{ScriptTimeLimitField}' must be a number above 0.");
+        }
+
+        RequireTextWhenPresent(root, BoardTitleField);
+        RequireTextWhenPresent(root, MergeScriptField);
+        RequireTextWhenPresent(root, ReleaseScriptField);
+        if (root[ReleasePollField] is not null && !(root[ReleasePollField] is JsonValue poll && poll.TryGetValue(out double pollMinutes) && pollMinutes > 0))
+        {
+            throw new ClientConfigException($"Client config field '{ReleasePollField}' must be a number above 0.");
         }
 
         ValidateItems(root, "panels", RequiredPanelFields);
@@ -363,6 +398,14 @@ public sealed partial record ClientConfig
         }
     }
 
+    private static void RequireTextWhenPresent(JsonObject root, string field)
+    {
+        if (root.ContainsKey(field) && !(root[field] is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text)))
+        {
+            throw new ClientConfigException($"Client config field '{field}' must be text that is not blank.");
+        }
+    }
+
     private static void RequirePositive(JsonObject root, string field)
     {
         bool valid = root[field] is JsonValue value && value.TryGetValue(out int number) && number > 0;
@@ -388,6 +431,16 @@ public sealed partial record ClientConfig
         {
             RequireScriptFile(ResolveScript(action.StartScript), action.StartScript);
             RequireScriptFile(ResolveScript(action.StopScript), action.StopScript);
+        }
+
+        if (MergeScript is not null)
+        {
+            RequireScriptFile(ResolveScript(MergeScript), MergeScript);
+        }
+
+        if (ReleaseScript is not null)
+        {
+            RequireScriptFile(ResolveScript(ReleaseScript), ReleaseScript);
         }
     }
 
@@ -431,6 +484,35 @@ public sealed partial record ClientConfig
             if (string.IsNullOrWhiteSpace(panel.Model) || panel.TimeLimitMinutes <= 0)
             {
                 throw new ClientConfigException($"Client panel '{panel.Name}' needs a model and a time limit above 0.");
+            }
+        }
+    }
+
+    /// <summary>Resolves a role's MCP server or settings file against the client folder, or returns null when the role has none. <see cref="Load"/> has checked the path.</summary>
+    public string? ResolveRoleFile(IReadOnlyDictionary<string, string> files, string role)
+    {
+        return files.TryGetValue(role, out string? relativePath) ? Path.GetFullPath(Path.Combine(ClientFolder, relativePath)) : null;
+    }
+
+    private void ValidateRoleFiles(IReadOnlyDictionary<string, string> files, string field)
+    {
+        foreach ((string role, string relativePath) in files)
+        {
+            if (!RequiredRoles.Contains(role))
+            {
+                throw new ClientConfigException($"Client config field '{field}' names the role '{role}', which the engine does not run.");
+            }
+
+            string full = Path.GetFullPath(Path.Combine(ClientFolder, relativePath));
+            string root = Path.GetFullPath(RootFolder + Path.DirectorySeparatorChar);
+            if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ClientConfigException($"Client config field '{field}.{role}' names '{relativePath}', which lies outside the root folder {RootFolder}.");
+            }
+
+            if (!File.Exists(full))
+            {
+                throw new ClientConfigException($"Client config field '{field}.{role}' names a file that does not exist: {full}");
             }
         }
     }

@@ -1,0 +1,104 @@
+# Software Factory
+
+A local engine that turns tickets into reviewed code changes with headless Claude runs. One instance serves one client. The client folder holds every tracker, code host and project detail.
+
+## What the engine does
+
+- It reads tickets through the client's scripts and queues each one as a job.
+- Each job moves through stations: spec, build, gate (client checks), verify, review, summary, deliver.
+- Agents run headless under role prompts. Each role has a model, a time limit and an allow-list.
+- A job may loop for up to the configured number of rounds. After that it comes to a person.
+- A person approves on the board. One approval allows one commit, one push and one change.
+- The board shows state, diffs, questions and panels. A person merges only through the Merge button or by hand.
+- The engine holds no tracker code and no code host code. Client scripts do all of that.
+
+## Run it
+
+```powershell
+dotnet run --project src/Factory.Engine -- --client <client folder>
+```
+
+- The board listens on the `port` of `client.json`, on `127.0.0.1`.
+- `POST /api/stop` stops the engine.
+- `--no-panel-start` stops panel runs from starting by themselves.
+- The engine needs .NET 10, `pwsh` 7 and the `claude` CLI with a stored login.
+
+## Add a client
+
+A client is one folder:
+
+```
+<client>\
+  client.json
+  scripts\   six required scripts, plus optional ones
+  agents\    optional addition per role, same file name as the common prompt in agents\
+  jobs\      one folder per job; add it to .gitignore
+```
+
+### client.json
+
+Required fields. The engine refuses to start and names a missing field.
+
+- `rootFolder`: the folder all paths must stay inside. A relative value resolves against the client folder.
+- `port`, `concurrency`, `rounds`.
+- `timeLimits`: minutes per role.
+- `models`: a model name per role, or `{ "low", "medium", "high" }` per job risk.
+- `allowLists`: the tool rules per role. `{jobFolder}` and `{worktree}` expand per job.
+- `protectedPaths`: patterns a builder may not change.
+- `repoTargets`: the target branch for repos that differ from the default.
+- `displayNames.ticket` and `displayNames.change`: the words the board shows.
+
+The roles are `spec-writer`, `builder`, `verifier`, `reviewer-code`, `reviewer-security`, `summary-writer` and `findings-writer`.
+
+Optional fields:
+
+- `boardTitle`: the page title and header. The default is "Factory board".
+- `mergeScript`: path of the script behind the Merge button. Without it the board shows the command only.
+- `releaseScript`: path of a read-only script that tells whether a merged job reached a release.
+- `releasePollMinutes`: how often the engine runs `releaseScript`. The default is 30.
+- `mcpConfigs`: a role to an MCP config file, relative to the client folder and inside `rootFolder`.
+- `settingsFiles`: a role to a Claude settings file, with the same path rules.
+- `panels`: board panels. Each has `name`, `title`, `collectScript`, `prompt` and `outputFile`. `outputFile` must hold `{date}`. Optional: `model` and `timeLimitMinutes`.
+- `jobActions`: buttons per surface with `surface`, `name`, `label`, `startScript` and `stopScript`.
+- `denyRules`, `testingLevels`, `scriptTimeLimitMinutes`.
+
+### Script contract
+
+- The engine starts every script with `pwsh -NoProfile -File`.
+- Each script starts with `#Requires -Version 7` and sets `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)`.
+- Each script takes `-JobFolder <path>`. `tickets.ps1` also takes an optional `-Url <url>`.
+- A script prints JSON on stdout and writes errors on stderr.
+- Exit 0 is success. Exit 1 is a failure of the work. Exit 2 is an environment failure.
+
+Required scripts:
+
+| Script | Job |
+|---|---|
+| `tickets.ps1` | List open tickets, or read the one at `-Url`. |
+| `prepare.ps1` | Create the worktree and branch. Print `{worktree, branch, target}`. |
+| `checks.ps1` | Run the gate. Print `{result, output, protectedChanged}`. |
+| `deliver.ps1 -Step Sync` | Make or amend the one commit, then bring in the target branch. Exit 1 with the conflict list on a conflict. |
+| `deliver.ps1 -Step Publish` | Push, then open or update the change. |
+| `change-state.ps1` | Print `{state, targetMoved}`: open, merged or closed. |
+| `cleanup.ps1` | Remove the worktree and write back accepted knowledge. |
+
+Optional scripts: the merge script, the release script, the panel collect scripts and the job action scripts named in `client.json`. The merge script prints `{change, output}`. The release script prints `{released: true|false}`.
+
+`clients/textfile` is a complete working client. Copy it as a starting point. Its README lists each script's exact output.
+
+## Run the tests
+
+```powershell
+dotnet test SoftwareFactory.slnx
+```
+
+While a board runs from this folder, a test run would collide with its build output. Test from your own copy instead:
+
+```powershell
+$work = 'W:/Temp/<project>-<task>'
+New-Item -ItemType Directory -Path $work -Force | Out-Null
+Copy-Item SoftwareFactory.slnx, nuget.config, src, tests, clients, agents -Destination $work -Recurse -Force
+dotnet test "$work/SoftwareFactory.slnx" --artifacts-path "$work/artifacts"
+```
+
+Delete your folder when the run ends. A client may keep its own script tests; see that client's folder.

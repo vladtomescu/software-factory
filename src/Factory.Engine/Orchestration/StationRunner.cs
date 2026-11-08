@@ -511,6 +511,8 @@ public sealed class StationRunner
             Model = model,
             AllowList = _config.AllowLists[role],
             DenyRules = _config.DenyRules,
+            McpConfigFile = _config.ResolveRoleFile(_config.McpConfigs, role),
+            SettingsFile = _config.ResolveRoleFile(_config.SettingsFiles, role),
             TimeLimit = TimeSpan.FromMinutes(_config.TimeLimits[role]),
             TaskNote = BuildTaskNote(role, job),
         };

@@ -101,6 +101,24 @@ public sealed class ClientScripts
         return RunAsync(_config.ResolveScript(start ? action.StartScript : action.StopScript), ["-JobFolder", jobFolder], killOnClose: false, ScriptLimit, cancellationToken);
     }
 
+    /// <summary>Runs the client's merge script for one job, on his Merge click.</summary>
+    /// <exception cref="InvalidOperationException">The client config names no merge script.</exception>
+    public Task<ScriptResult> MergeAsync(string jobFolder, CancellationToken cancellationToken = default)
+    {
+        string script = _config.MergeScript ?? throw new InvalidOperationException("The client config names no merge script, so the board cannot merge. Run the command in the State box yourself.");
+
+        return RunAsync(_config.ResolveScript(script), ["-JobFolder", jobFolder], killOnClose: true, ScriptLimit, cancellationToken);
+    }
+
+    /// <summary>Runs the client's release script for one merged job. It only reads, and the engine calls it on a slow interval.</summary>
+    /// <exception cref="InvalidOperationException">The client config names no release script.</exception>
+    public Task<ScriptResult> ReleaseStateAsync(string jobFolder, CancellationToken cancellationToken = default)
+    {
+        string script = _config.ReleaseScript ?? throw new InvalidOperationException("The client config names no release script.");
+
+        return RunAsync(_config.ResolveScript(script), ["-JobFolder", jobFolder], killOnClose: true, ScriptLimit, cancellationToken);
+    }
+
     private Task<ScriptResult> RunScriptAsync(string scriptName, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
     {
         return RunAsync(Path.Combine(_config.ScriptsFolder, scriptName), arguments, killOnClose: true, ScriptLimit, cancellationToken);

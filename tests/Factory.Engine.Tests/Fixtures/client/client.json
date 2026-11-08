@@ -33,6 +33,9 @@
   "protectedPaths": ["secrets/", ".git/"],
   "repoTargets": { "app": "main" },
   "displayNames": { "ticket": "ticket", "change": "change" },
+  "boardTitle": "Test board",
+  "mergeScript": "actions/merge.ps1",
+  "releaseScript": "actions/release-state.ps1",
   "panels": [
     { "name": "brief", "title": "Brief", "collectScript": "panels/collect.ps1", "prompt": "prompts/brief.md", "outputFile": "out/brief-{date}.md" }
   ],

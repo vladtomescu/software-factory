@@ -6,6 +6,8 @@
   const POLL_MILLISECONDS = 3000;
   const HASH_PREFIX = '#job/';
   const TICKET_FILE = 'ticket.md';
+  const COPY_CONFIRM_MILLISECONDS = 2000;
+  const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
   const SUMMARY_FILE = 'summary.md';
   const ROUND_FILE = /^round-(\d+)\/(.+)$/;
   const REVIEW_FILE = /^review-(.+)\.md$/;
@@ -25,9 +27,10 @@
   const MAX_IMAGES = 10;
   const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
-  const { element, post, clientWords, capitalize, isWebAddress, waitsOnReader } = window.board;
+  const { element, post, clientWords, capitalize, isWebAddress, waitsOnReader, waitsForMerge, isWorking } = window.board;
 
   const drafts = new Map();
+  const mergedJobs = new Set();
   const imageDrafts = new Map();
   const openState = readOpenState();
   const fileTexts = new Map();
@@ -260,6 +263,102 @@
     return element('p', 'job-note', text);
   }
 
+  function copyIcon() {
+    const icon = document.createElementNS(SVG_NAMESPACE, 'svg');
+    icon.setAttribute('viewBox', '0 0 16 16');
+    icon.setAttribute('aria-hidden', 'true');
+    const front = document.createElementNS(SVG_NAMESPACE, 'rect');
+    Object.entries({ x: 5.5, y: 5.5, width: 8.5, height: 8.5, rx: 1.5 }).forEach(([name, value]) => front.setAttribute(name, value));
+    const back = document.createElementNS(SVG_NAMESPACE, 'path');
+    back.setAttribute('d', 'M3.5 10.5H3A1.5 1.5 0 0 1 1.5 9V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5');
+    icon.append(front, back);
+    return icon;
+  }
+
+  /** The fallback when the browser refuses the clipboard call. */
+  function copyThroughHiddenBox(text) {
+    const box = element('textarea', 'copy-box');
+    box.value = text;
+    box.readOnly = true;
+    document.body.append(box);
+    box.select();
+    try {
+      return document.execCommand('copy');
+    } catch {
+      return false;
+    } finally {
+      box.remove();
+    }
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return copyThroughHiddenBox(text);
+    }
+  }
+
+  /** Marks the block's text for Ctrl+C when both copy ways fail. */
+  function selectContents(node) {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  /** A command in its own block. The button copies exactly the text the block shows. */
+  function codeBlock(text, key) {
+    const code = element('pre', 'code-block-text', text);
+    const label = element('span', 'code-block-label');
+    const copy = element('button', 'code-block-copy');
+    copy.type = 'button';
+    copy.dataset.key = key;
+    copy.setAttribute('aria-label', 'Copy command');
+    copy.title = 'Copy command';
+    copy.append(copyIcon(), label);
+    let resetTimer = null;
+    copy.addEventListener('click', async () => {
+      const copied = await copyText(text);
+      copy.focus();
+      if (!copied) selectContents(code);
+      label.textContent = copied ? 'Copied' : 'Press Ctrl+C';
+      clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => { label.textContent = ''; }, COPY_CONFIRM_MILLISECONDS);
+    });
+    const block = element('div', 'code-block');
+    block.append(code, copy);
+    return block;
+  }
+
+  /** The quote mark still open after a line, or null. A squash message spans lines, so a line inside it never counts as a comment. */
+  function openQuoteAfter(line, openQuote) {
+    let quote = openQuote;
+    for (const character of line) {
+      if (quote === null && (character === "'" || character === '"')) quote = character;
+      else if (character === quote) quote = null;
+    }
+    return quote;
+  }
+
+  /** Splits a next step into its comment lines and the command. A comment holding the change's address goes, because the link above shows it. */
+  function splitNextStep(text, changeUrl) {
+    const notes = [];
+    const commandLines = [];
+    let quote = null;
+    for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+      if (quote === null && line.trimStart().startsWith('#')) {
+        if (!changeUrl || !line.includes(changeUrl)) notes.push(line.replace(/^\s*#\s?/, ''));
+      } else {
+        commandLines.push(line);
+        quote = openQuoteAfter(line, quote);
+      }
+    }
+    return { notes, command: commandLines.join('\n').trim() };
+  }
+
   function hint(text, kind) {
     return element('span', kind ? `hint hint-${kind}` : 'hint', text);
   }
@@ -320,11 +419,11 @@
   }
 
   /** One accordion part of the job view. */
-  function part(jobId, title, hintNode, buildNodes, { open = false, wide = false } = {}) {
+  function part(jobId, title, hintNode, buildNodes, { open = false } = {}) {
     const head = [element('h3', 'part-name', title)];
     if (hintNode) head.push(hintNode);
     const buildBody = () => {
-      const body = element('div', wide ? 'part-body part-body-wide' : 'part-body');
+      const body = element('div', 'part-body');
       body.append(...buildNodes());
       return body;
     };
@@ -541,7 +640,7 @@
 
   function changeLink(job) {
     const label = `Open ${names().change}`;
-    return isWebAddress(job.changeUrl) ? externalLink(job.changeUrl, label) : element('p', 'job-text', job.changeUrl);
+    return isWebAddress(job.changeUrl) ? externalLink(job.changeUrl, label, 'button open-button change-link') : element('p', 'job-text', job.changeUrl);
   }
 
   // What waits on the reader
@@ -604,7 +703,7 @@
       }
       case 'Command': {
         const result = textBox(job.id, 'answer', 'The result of the command');
-        return [note('The job waits for you to run this command yourself.'), element('code', 'command', job.reason ?? ''), result.label, result.box, sendButton('Send result', job.id, result, 'answer')];
+        return [note('The job waits for you to run this command yourself.'), codeBlock(job.reason ?? '', `${job.id}:copy`), result.label, result.box, sendButton('Send result', job.id, result, 'answer')];
       }
       case 'Blocker':
         return [note('The job waits on a blocker. It starts by itself when the blocker is done.'), element('div', 'job-text', clientWords(job.reason ?? ''))];
@@ -613,11 +712,40 @@
     }
   }
 
+  function nextStepNodes(job) {
+    const { notes, command } = splitNextStep(job.changeNextStep, job.changeUrl);
+    const nodes = [element('p', 'sub', 'Next step')];
+    if (notes.length > 0) nodes.push(element('p', 'step-note', notes.join('\n')));
+    if (command && waitsForMerge(job) && window.board.state.canMerge) nodes.push(...mergeNodes(job));
+    if (command) nodes.push(codeBlock(command, `${job.id}:copy`));
+    return nodes;
+  }
+
+  /** His Merge click runs the command below through the client's merge script. A refusal shows in the box, and a merge waits for the engine's next check of the change. */
+  function mergeNodes(job) {
+    const { change } = names();
+    const merge = button('Merge', `${job.id}:merge`, 'button approve', node => {
+      if (window.confirm(`Merge this ${change} now? The engine runs the command below, for this one ${change}.`)) {
+        act(node, async () => {
+          await post(jobPath(job.id, '/merge'));
+          mergedJobs.add(job.id);
+        });
+      }
+    });
+    merge.disabled = mergedJobs.has(job.id);
+    const row = element('div', 'decide-row');
+    row.append(merge);
+    const text = mergedJobs.has(job.id)
+      ? `The merge went through. The board moves the job when the engine next reads the ${change}.`
+      : 'Merge runs this command for you. You can also copy it and run it yourself.';
+    return [row, note(text)];
+  }
+
   function decisionAtDeliver(job) {
     const nodes = [];
     if (job.isDeliveryPending) nodes.push(note('The engine delivers this job now.'));
     if (job.changeUrl) nodes.push(changeLink(job));
-    if (job.changeNextStep) nodes.push(element('p', 'sub', 'Next step'), element('code', 'command', job.changeNextStep));
+    if (job.changeNextStep) nodes.push(...nextStepNodes(job));
     if (job.targetMoved) {
       nodes.push(element('p', 'job-alert', 'The target branch moved.'));
       if (!job.isDeliveryPending) {
@@ -635,7 +763,7 @@
     if (job.parkedFor) return [...decisionWhenParked(job, detail.actions), ...detail.actions.map(action => jobActionBlock(job.id, action))];
     switch (job.station) {
       case 'Deliver': return decisionAtDeliver(job);
-      case 'Merged': return [note(`The ${names().change} is merged.`), ...(job.changeUrl ? [changeLink(job)] : [])];
+      case 'Merged': return [note(job.isReleased ? `The ${names().change} is merged and released.` : `The ${names().change} is merged. It waits for a release.`), ...(job.changeUrl ? [changeLink(job)] : [])];
       default: return [note('Nothing waits on you. The engine works on this job.')];
     }
   }
@@ -694,7 +822,7 @@
   function verdictHint(verifyText) {
     const verdict = lastLine(verifyText);
     if (!verifyText || !['passed', 'gaps_found', 'runtime-unverified'].includes(verdict)) return null;
-    return hint(`Verifier: ${verdict}`, verdict === 'passed' ? 'proof' : verdict === 'gaps_found' ? 'alarm' : 'lamp');
+    return hint(`Verifier: ${verdict}`, verdict === 'passed' ? 'proof' : verdict === 'gaps_found' ? 'alarm' : 'calm');
   }
 
   function criterionRow(item) {
@@ -744,9 +872,9 @@
 
   function unverifiedHint(items, criteria) {
     const { unverified } = countProof(criteria);
-    if (unverified > 0) return hint(`${unverified} ${criteriaWord(unverified)}`, 'lamp');
+    if (unverified > 0) return hint(`${unverified} ${criteriaWord(unverified)}`, 'calm');
     if (items.length === 0) return hint('None');
-    return hint(items.length === 1 ? '1 item' : `${items.length} items`, 'lamp');
+    return hint(items.length === 1 ? '1 item' : `${items.length} items`, 'calm');
   }
 
   function unverifiedSection(jobId, items, criteria) {
@@ -765,13 +893,13 @@
   function reviewVerdict(text) {
     const verdict = firstLine(text);
     if (verdict === 'VERDICT: PASS') return { word: 'passes', kind: 'proof' };
-    return verdict === 'VERDICT: CHANGES' ? { word: 'asks for fixes', kind: 'alarm' } : { word: 'has no verdict', kind: 'lamp' };
+    return verdict === 'VERDICT: CHANGES' ? { word: 'asks for fixes', kind: 'alarm' } : { word: 'has no verdict', kind: 'calm' };
   }
 
   function reviewsHint(reviews) {
     if (reviews.length === 0) return hint('None');
     const kinds = reviews.map(review => review.verdict.kind);
-    const kind = ['alarm', 'lamp'].find(candidate => kinds.includes(candidate)) ?? 'proof';
+    const kind = ['alarm', 'calm'].find(candidate => kinds.includes(candidate)) ?? 'proof';
     return hint(reviews.map(review => `${capitalize(review.review[1])} review ${review.verdict.word}`).join(', '), kind);
   }
 
@@ -808,7 +936,7 @@
     if (runs.length === 0 && job.deniedCommands.length > 0) runs.push({ agent: 'A run', round: job.round, commands: job.deniedCommands });
     const count = runs.reduce((total, run) => total + run.commands.length, 0);
     const label = count === 0 ? 'None' : count === 1 ? '1 command' : `${count} commands`;
-    return part(job.id, 'Denied commands', hint(label, count > 0 ? 'lamp' : null), () => {
+    return part(job.id, 'Denied commands', hint(label, count > 0 ? 'calm' : null), () => {
       if (runs.length === 0) return [note('No run was denied a command.')];
       const list = element('ul', 'denied');
       runs.forEach(run => {
@@ -879,7 +1007,7 @@
         lineCount <= LONG_DIFF_LINES));
       if (diff.isTruncated) nodes.unshift(element('p', 'job-alert', 'This diff is too long for the board, so it ends early. Read the rest in the worktree.'));
       return nodes;
-    }, { wide: true });
+    });
   }
 
   function filesSection(jobId, files, texts) {
@@ -890,7 +1018,7 @@
       const head = [element('span', 'job-file-name', label), element('span', 'job-file-size', `${file.size} bytes`)];
       if (fileSummary) head.push(element('span', 'job-file-summary', fileSummary));
       return collapsible(`${jobId}:file:${file.name}`, head, () => element('pre', 'job-file-text', text), false);
-    }), { wide: true });
+    }));
   }
 
   // The page
@@ -899,7 +1027,7 @@
     const header = element('header', 'job-head');
     const facts = element('p', 'job-facts');
     const ticketLabel = `${capitalize(names().ticket)} ${job.ticketId}`;
-    facts.append(element('span', waitsOnReader(job) ? 'here-fact' : '', `At ${job.station}`));
+    facts.append(element('span', waitsOnReader(job) ? 'here-fact' : isWorking(job) ? 'working-label' : '', `At ${job.station}`));
     facts.append(isWebAddress(job.ticketUrl) ? externalLink(job.ticketUrl, ticketLabel) : element('span', '', ticketLabel));
     if (job.round > 0) facts.append(element('span', '', `Round ${job.round} of ${window.board.state.rounds}`));
     facts.append(element('span', '', `Touches ${job.runCount}`));
@@ -1039,10 +1167,10 @@
     const style = document.createElement('style');
     style.textContent = `
       .job-view { padding: 0 20px 48px; }
-      .job-head { max-width: 900px; margin-bottom: 30px; }
+      .job-head { margin-bottom: 30px; }
       .job-title { font: 600 36px/1.14 var(--display); overflow-wrap: anywhere; text-wrap: balance; }
       .job-facts { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-top: 10px; color: var(--dust); font-size: 15px; }
-      .job-facts .here-fact { color: var(--lamp); font-weight: 600; }
+      .job-facts .here-fact { color: var(--accent); font-weight: 600; }
       .job-proof { display: flex; flex-direction: column; gap: 7px; max-width: 560px; margin-top: 18px; }
       .job-layout { display: grid; grid-template-columns: minmax(0, 1fr) 430px; gap: 44px; align-items: start; }
       .reading { grid-column: 1; grid-row: 1; min-width: 0; border-bottom: 1px solid var(--line); }
@@ -1061,11 +1189,10 @@
       }
       .part[open] > summary::after { top: 25px; transform: rotate(-135deg); }
       .part-name { font: 600 20px/1.25 var(--display); }
-      .part-body { max-width: 74ch; padding: 0 0 24px; }
-      .part-body-wide { max-width: none; }
+      .part-body { padding: 0 0 24px; }
       .part-body > * + * { margin-top: 12px; }
       .hint { color: var(--dust); font-size: 14px; }
-      .hint-lamp { color: var(--lamp); font-weight: 600; }
+      .hint-calm { color: var(--calm); font-weight: 600; }
       .hint-proof { color: var(--proof); font-weight: 600; }
       .hint-alarm { color: var(--alarm); font-weight: 600; }
 
@@ -1090,16 +1217,33 @@
       .criteria li:first-child { border-top: 0; padding-top: 0; }
       .status { font-size: 14px; font-weight: 600; line-height: 1.7; }
       .status-proven { color: var(--proof); }
-      .status-unverified { color: var(--lamp); }
+      .status-unverified { color: var(--calm); }
       .status-failed { color: var(--alarm); }
       .criterion { font-weight: 600; overflow-wrap: anywhere; }
       .evidence { color: var(--dust); font-size: 15px; overflow-wrap: anywhere; }
 
       .command {
         display: block; margin-top: 8px; padding: 8px 10px; border-radius: 6px; background: var(--floor);
-        font: 13px/1.5 var(--code); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all;
+        font: 13px/1.5 var(--code); white-space: pre-wrap; overflow-wrap: anywhere;
       }
       .panel .command { background: var(--night); }
+
+      /* A command with a copy button at its top right. It wraps, so it never scrolls the page sideways. */
+      .code-block { position: relative; border: 1px solid var(--line); border-radius: 8px; background: var(--night); }
+      .code-block-text {
+        margin: 0; padding: 12px 46px 12px 14px;
+        font: 13px/1.6 var(--code); white-space: pre-wrap; overflow-wrap: anywhere;
+      }
+      .code-block-copy {
+        position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+        min-width: 32px; min-height: 32px; padding: 0 7px; border: 0; border-radius: 6px;
+        background: var(--night); color: var(--muted); font-size: 13px; cursor: pointer;
+      }
+      .code-block-copy:hover { background: var(--raised); color: var(--chalk); }
+      .code-block-copy svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; }
+      .code-block-label:empty { display: none; }
+      .copy-box { position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; }
+      .step-note { color: var(--dust); font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
       .exact {
         padding: 10px 12px; border-radius: 6px; background: var(--floor); font-size: 15px;
         white-space: pre-line; overflow-wrap: anywhere;
@@ -1121,8 +1265,8 @@
       }
       .job-diff { margin-top: 6px; border-radius: 6px; overflow: hidden; font: 13px/1.5 var(--code); }
       .job-diff-line { display: block; min-height: 1.5em; padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
-      .job-diff-add { background: #1f4044; color: #bdf3e3; }
-      .job-diff-del { background: #4a2540; color: #ffc9d3; }
+      .job-diff-add { background: var(--diff-add); color: var(--diff-add-text); }
+      .job-diff-del { background: var(--diff-del); color: var(--diff-del-text); }
       .job-diff-same { background: var(--floor); color: var(--dust); }
       .job-diff-hunk { background: var(--raised); color: var(--dust); }
       .job-diff-meta { background: var(--raised); font-weight: 600; }
@@ -1134,24 +1278,23 @@
       }
       .panel > * + * { margin-top: 12px; }
       .panel > :last-child:not(.decide) { margin-bottom: 18px; }
-      .panel-waits { border-color: var(--lamp); box-shadow: 0 0 70px 4px rgba(255, 194, 61, .14); }
+      .panel-waits { border-color: var(--accent-line); }
       .panel-title { font: 600 24px/1.2 var(--display); }
-      .panel-waits .panel-title { color: var(--lamp); }
+      .panel-waits .panel-title { color: var(--accent); }
       .panel > .panel-note { margin-top: 3px; font-size: 15px; }
       .panel > .panel-part { margin-top: 20px; }
       .open-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-      .open-button { border-color: var(--lamp); color: var(--lamp); }
+      .open-button { border-color: var(--accent-line); color: var(--accent); }
+      .change-link { display: flex; width: fit-content; }
       .run-state { flex: 1 1 auto; font-weight: 600; font-size: 15px; }
       .job-button-quiet { min-height: 34px; padding: 0 12px; border-color: var(--line); font-size: 14px; }
 
-      /* The one solid amber block in the panel. */
       .sign-in {
-        display: block; margin-top: 12px; padding: 13px 16px 12px; border-radius: 10px;
-        background: var(--lamp); color: var(--lamp-ink); text-decoration: none;
+        display: block; margin-top: 12px; padding: 13px 16px 12px; border: 1px solid var(--accent-line);
+        border-radius: 10px; background: var(--night); text-decoration: none;
       }
-      .sign-in:hover { background: #ffd062; }
-      .sign-in:focus-visible { outline-color: var(--chalk); }
-      .sign-in strong { display: block; font: 600 22px/1.2 var(--display); }
+      .sign-in:hover { background: var(--raised); }
+      .sign-in strong { display: block; color: var(--accent); font: 600 22px/1.2 var(--display); }
       .sign-in code { display: block; margin-top: 3px; font-size: 13px; }
       .real-data {
         display: flex; gap: 9px; align-items: flex-start; margin-top: 10px; padding: 8px 12px; border-radius: 8px;
@@ -1183,7 +1326,7 @@
       .job-input::placeholder { color: var(--dust); opacity: 1; }
       .feedback { border: 1px solid var(--line); border-radius: 10px; background: var(--night); }
       .feedback:focus-within { border-color: var(--dust); }
-      .feedback .job-input { border: 0; background: transparent; }
+      .feedback .job-input { height: 290px; border: 0; background: transparent; }
       .feedback .job-input:focus-visible { outline: 0; }
       .job-images:empty { display: none; }
       .pasted {
@@ -1209,7 +1352,7 @@
         flex: 1 1 auto; min-height: 48px; border-color: var(--chalk); background: var(--chalk); color: var(--night);
         font: 600 19px/1 var(--display);
       }
-      .approve:hover { background: #fff; }
+      .approve:hover { border-color: var(--dust); background: var(--dust); }
       .approve:disabled:hover { background: var(--chalk); }
       .reject { min-height: 48px; border-color: var(--alarm); color: var(--alarm); }
       .reject:hover { background: var(--alarm-floor); }
@@ -1224,7 +1367,9 @@
         .panel { position: static; width: 100%; max-height: none; overflow: visible; padding: 16px 16px 0; }
         .panel > :last-child:not(.decide) { margin-bottom: 16px; }
         .panel > .decide { margin: 20px -16px 0; padding: 12px 16px 14px; }
+        .feedback .job-input { height: 160px; }
         .pages li { padding: 8px 0; }
+        .code-block-text { padding: 10px 44px 10px 12px; }
       }
     `;
     document.head.append(style);

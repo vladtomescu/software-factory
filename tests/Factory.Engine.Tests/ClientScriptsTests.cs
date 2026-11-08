@@ -100,6 +100,56 @@ public sealed class ClientScriptsTests : IDisposable
         Assert.Empty(config.JobActions);
     }
 
+    [Fact]
+    public void Load_RoleRunFiles_ResolvesThemInTheClientFolder()
+    {
+        File.WriteAllText(Path.Combine(_clientFolder, "verifier.mcp.json"), "{}");
+        File.WriteAllText(Path.Combine(_clientFolder, "verifier.settings.json"), "{}");
+        EditConfig(root =>
+        {
+            root["mcpConfigs"] = new JsonObject { ["verifier"] = "verifier.mcp.json" };
+            root["settingsFiles"] = new JsonObject { ["verifier"] = "verifier.settings.json" };
+        });
+
+        ClientConfig config = ClientConfig.Load(_clientFolder);
+
+        Assert.Equal(Path.Combine(_clientFolder, "verifier.mcp.json"), config.ResolveRoleFile(config.McpConfigs, "verifier"), ignoreCase: true);
+        Assert.Equal(Path.Combine(_clientFolder, "verifier.settings.json"), config.ResolveRoleFile(config.SettingsFiles, "verifier"), ignoreCase: true);
+        Assert.Null(config.ResolveRoleFile(config.McpConfigs, "builder"));
+    }
+
+    [Fact]
+    public void Load_RoleRunFileMissing_NamesTheField()
+    {
+        EditConfig(root => root["mcpConfigs"] = new JsonObject { ["verifier"] = "missing.mcp.json" });
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'mcpConfigs.verifier'", ex.Message);
+    }
+
+    [Fact]
+    public void Load_RoleRunFileForUnknownRole_NamesTheRole()
+    {
+        File.WriteAllText(Path.Combine(_clientFolder, "x.json"), "{}");
+        EditConfig(root => root["settingsFiles"] = new JsonObject { ["tester"] = "x.json" });
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'tester'", ex.Message);
+    }
+
+    [Fact]
+    public void Load_RoleRunFileOutsideTheRoot_Refuses()
+    {
+        File.WriteAllText(Path.Combine(_root, "outside.json"), "{}");
+        EditConfig(root => root["mcpConfigs"] = new JsonObject { ["verifier"] = "../outside.json" });
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("outside the root folder", ex.Message);
+    }
+
     [Theory]
     [InlineData("rootFolder")]
     [InlineData("port")]
@@ -168,6 +218,133 @@ public sealed class ClientScriptsTests : IDisposable
         ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
 
         Assert.Contains("scripts/cleanup.ps1", ex.Message);
+    }
+
+    [Fact]
+    public void Load_BoardTitleAndMergeScript_ReadsBoth()
+    {
+        ClientConfig config = ClientConfig.Load(_clientFolder);
+
+        Assert.Equal("Test board", config.BoardTitle);
+        Assert.Equal("actions/merge.ps1", config.MergeScript);
+    }
+
+    [Fact]
+    public void Load_NoBoardTitleOrMergeScript_KeepsTheNeutralTitleAndOffersNoMerge()
+    {
+        EditConfig(root =>
+        {
+            root.Remove("boardTitle");
+            root.Remove("mergeScript");
+        });
+
+        ClientConfig config = ClientConfig.Load(_clientFolder);
+
+        Assert.Equal(ClientConfig.DefaultBoardTitle, config.BoardTitle);
+        Assert.Null(config.MergeScript);
+    }
+
+    [Theory]
+    [InlineData("boardTitle")]
+    [InlineData("mergeScript")]
+    public void Load_BlankOptionalText_NamesTheField(string field)
+    {
+        EditConfig(root => root[field] = " ");
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains($"'{field}'", ex.Message);
+    }
+
+    [Fact]
+    public void Load_MergeScriptMissing_NamesTheScript()
+    {
+        File.Delete(Path.Combine(_clientFolder, "actions", "merge.ps1"));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("actions/merge.ps1", ex.Message);
+    }
+
+    [Fact]
+    public async Task MergeAsync_ConfiguredScript_RunsItForTheJob()
+    {
+        ScriptResult result = await LoadScripts().MergeAsync(_jobFolder);
+
+        Assert.Equal(ScriptOutcome.Success, result.Outcome);
+        Assert.Equal("merge", result.Json!.Value.GetProperty("script").GetString());
+        Assert.True(File.Exists(Path.Combine(_jobFolder, "merged.txt")));
+    }
+
+    [Fact]
+    public void Load_ReleaseScript_ReadsItWithTheDefaultInterval()
+    {
+        ClientConfig config = ClientConfig.Load(_clientFolder);
+
+        Assert.Equal("actions/release-state.ps1", config.ReleaseScript);
+        Assert.Equal(ClientConfig.DefaultReleasePollMinutes, config.ReleasePollMinutes);
+    }
+
+    [Fact]
+    public void Load_NoReleaseScript_HasNone()
+    {
+        EditConfig(root => root.Remove("releaseScript"));
+
+        Assert.Null(ClientConfig.Load(_clientFolder).ReleaseScript);
+    }
+
+    [Fact]
+    public void Load_ReleaseScriptMissing_NamesTheScript()
+    {
+        File.Delete(Path.Combine(_clientFolder, "actions", "release-state.ps1"));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("actions/release-state.ps1", ex.Message);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public void Load_ReleasePollNotAboveZero_NamesTheField(double minutes)
+    {
+        EditConfig(root => root["releasePollMinutes"] = minutes);
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'releasePollMinutes'", ex.Message);
+    }
+
+    [Fact]
+    public void Load_ReleasePoll_ReadsTheMinutes()
+    {
+        EditConfig(root => root["releasePollMinutes"] = 15);
+
+        Assert.Equal(15, ClientConfig.Load(_clientFolder).ReleasePollMinutes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReleaseStateAsync_ConfiguredScript_PrintsTheReleaseOfTheJob(bool released)
+    {
+        if (released)
+        {
+            File.WriteAllText(Path.Combine(_jobFolder, "released.txt"), "yes");
+        }
+
+        ScriptResult result = await LoadScripts().ReleaseStateAsync(_jobFolder);
+
+        Assert.Equal(ScriptOutcome.Success, result.Outcome);
+        Assert.Equal(released, result.Json!.Value.GetProperty("released").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ReleaseStateAsync_NoReleaseScript_Throws()
+    {
+        EditConfig(root => root.Remove("releaseScript"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => LoadScripts().ReleaseStateAsync(_jobFolder));
     }
 
     [Fact]
