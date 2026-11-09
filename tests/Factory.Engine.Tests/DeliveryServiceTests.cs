@@ -330,7 +330,7 @@ public sealed class DeliveryServiceTests : IDisposable
 
         Assert.Equal(Station.Deliver, job.Station);
         Assert.True(job.IsDeliveryPending);
-        Assert.Equal(job, Saved with { DeniedCommands = job.DeniedCommands });
+        Assert.Equal(job, Saved with { DeniedCommands = job.DeniedCommands, OpenBlockers = job.OpenBlockers });
         Assert.Empty(_events);
     }
 
@@ -1142,6 +1142,31 @@ public sealed class DeliveryServiceTests : IDisposable
 
         Assert.Throws<JobActionRefusedException>(() => _service.Approve(JobId));
 
+        Assert.Equal(Station.You, Saved.Station);
+    }
+
+    [Fact]
+    public void Hold_JobActionStarting_IsRefusedAndStaysNotHeld()
+    {
+        AtYou();
+        _jobActionStarting = true;
+
+        JobActionRefusedException ex = Assert.Throws<JobActionRefusedException>(() => _service.Hold(JobId));
+
+        Assert.Contains("then Hold again", ex.Message);
+        Assert.False(Saved.IsOnHold);
+    }
+
+    [Fact]
+    public async Task RejectAsync_JobActionStarting_IsRefusedAndStaysAtYou()
+    {
+        AtYou();
+        _jobActionStarting = true;
+
+        JobActionRefusedException ex = await Assert.ThrowsAsync<JobActionRefusedException>(() => _service.RejectAsync(JobId).WaitAsync(Bound));
+
+        Assert.Contains("then Reject again", ex.Message);
+        Assert.False(Saved.IsRejected);
         Assert.Equal(Station.You, Saved.Station);
     }
 

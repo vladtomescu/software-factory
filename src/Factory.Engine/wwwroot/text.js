@@ -9,8 +9,39 @@
 
   const { element } = window.board;
 
+  // Inline code longer than this reads as a command, so it gets its own block.
+  const LONG_CODE_CHARACTERS = 60;
+
   function plainCode(code) {
     return element('pre', 'panel-code', code);
+  }
+
+  /** Text with `backtick` spans as code elements. A long span is a command and shows as a block. */
+  function inlineNodes(text) {
+    return text.split('`').map((part, index) => {
+      if (index % 2 === 0 || !part) return document.createTextNode(part);
+      return element('code', part.length > LONG_CODE_CHARACTERS ? 'command' : 'inline-code', part);
+    });
+  }
+
+  /** A paragraph whose long code spans leave the paragraph as blocks from renderCode, so a command always sits in its own block. */
+  function paragraphNodes(text, renderCode) {
+    const nodes = [];
+    let paragraph = element('p');
+    const closeParagraph = () => {
+      if (paragraph.textContent.trim()) nodes.push(paragraph);
+      paragraph = element('p');
+    };
+    text.split('`').forEach((part, index) => {
+      if (index % 2 === 1 && part.length > LONG_CODE_CHARACTERS) {
+        closeParagraph();
+        nodes.push(renderCode(part));
+      } else {
+        paragraph.append(...inlineNodes(index % 2 === 1 ? `\`${part}\`` : part));
+      }
+    });
+    closeParagraph();
+    return nodes;
   }
 
   /** The heading level that starts a section: the highest level used more than once. A lone heading above it is the file's title. */
@@ -38,7 +69,7 @@
     let code = null;
 
     const closeParagraph = () => {
-      if (paragraph.length > 0) target.append(element('p', '', paragraph.join(' ')));
+      if (paragraph.length > 0) target.append(...paragraphNodes(paragraph.join(' '), renderCode));
       paragraph = [];
     };
     const closeLists = () => { lists = []; };
@@ -57,7 +88,8 @@
         lists.push({ indent, node, item: null });
       }
       const open = lists.at(-1);
-      open.item = element('li', '', itemText);
+      open.item = element('li');
+      open.item.append(...inlineNodes(itemText));
       open.node.append(open.item);
     };
 
@@ -82,7 +114,9 @@
           target = element('section', 'panel-section');
           root.append(target);
         }
-        target.append(element(`h${Math.min(heading[1].length + 1, 4)}`, 'panel-heading', heading[2]));
+        const title = element(`h${Math.min(heading[1].length + 1, 4)}`, 'panel-heading');
+        title.append(...inlineNodes(heading[2]));
+        target.append(title);
       } else if (item) {
         addItem(item[1].replace(/\t/g, '    ').length, item[2] === undefined ? 'ul' : 'ol', Number(item[2]), item[3]);
       } else if (line.trim() === '') {
@@ -112,9 +146,10 @@
       .panel-heading { font: 600 22px/1.25 var(--display); overflow-wrap: anywhere; }
       h2.panel-heading { font-size: 26px; }
       .panel-section > .panel-heading:first-child { font-size: 22px; }
+      .inline-code { padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--night); }
       .panel-code { margin-bottom: 0; padding: 8px 10px; border-radius: 6px; background: var(--night); font: 13px/1.5 var(--code); white-space: pre-wrap; overflow-wrap: anywhere; }
   `;
   document.head.append(style);
 
-  window.boardText = { formatText };
+  window.boardText = { formatText, inlineNodes };
 })();

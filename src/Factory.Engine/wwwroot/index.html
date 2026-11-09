@@ -179,9 +179,8 @@
   /* The line */
   .line { display: flex; align-items: stretch; }
 
+  /* Every station takes the same width on a wide screen, with or without jobs. */
   .station { flex: 1 1 0; min-width: 0; padding: 0 8px; }
-
-  .station-empty { flex: 0 0 92px; }
 
   .station-head {
     position: relative;
@@ -217,7 +216,7 @@
 
   .bay-note { margin-bottom: 12px; color: var(--dust); font-size: 14px; }
 
-  /* A thin frame while a job waits at You. Its border plus padding equal the other stations' padding, so every station with jobs keeps the same width. Its top border lies on the rail. */
+  /* A thin frame while a job waits at You. Its border plus padding equal the other stations' padding, so it keeps the same width. Its top border lies on the rail. */
   .station-you.has-jobs {
     align-self: flex-start;
     padding: 0 7px 8px;
@@ -688,6 +687,39 @@ function parkedNeed(job) {
   return job.reason ? element('p', 'card-note', clientWords(job.reason)) : null;
 }
 
+/** A usage limit, a login failure or an environment failure paused the job, so he can try again before the engine's own retry. */
+function canTryAgain(job) {
+  return job.parkedFor === 'UsageLimit' || job.parkedFor === 'Environment';
+}
+
+function tryAgainControl(job) {
+  const button = element('button', 'button card-above', 'Try again now');
+  button.type = 'button';
+  button.dataset.key = `try-again:${job.id}`;
+  button.addEventListener('click', () => act(button, () => post(`/api/jobs/${encodeURIComponent(job.id)}/try-again`)));
+  return button;
+}
+
+/** The reason of a parked job. A blocked job names each open blocker as a link to its issue. A tickets script that names none keeps the reason text. */
+function reasonLine(job, className) {
+  if (job.parkedFor !== 'Blocker' || !job.openBlockers?.length) return element('p', className, clientWords(job.reason));
+  const line = element('p', className, 'Waits for ');
+  job.openBlockers.forEach((blocker, index) => {
+    if (index > 0) line.append(', ');
+    if (!isWebAddress(blocker.url)) {
+      line.append(blocker.ref);
+      return;
+    }
+    const link = element('a', 'card-above', blocker.ref);
+    link.href = blocker.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    line.append(link);
+  });
+  line.append('.');
+  return line;
+}
+
 /** A parked job in the You column: it waits for his answer, the result of his command or his login. */
 function readerCard(job) {
   const card = element('article', 'card');
@@ -697,6 +729,7 @@ function readerCard(job) {
   const facts = jobFacts(job);
   facts.prepend(element('span', '', `Stopped at ${job.station}`));
   card.append(...jobAlerts(job), facts);
+  if (canTryAgain(job)) card.append(tryAgainControl(job));
   return card;
 }
 
@@ -708,12 +741,12 @@ function bayColumn(...nodes) {
 
 function parkedCard(job) {
   const why = bayColumn(element('p', 'card-kind', parkedKind(job)));
-  if (job.reason) why.append(element('p', 'bay-reason', clientWords(job.reason)));
+  if (job.reason) why.append(reasonLine(job, 'bay-reason'));
   why.append(...jobAlerts(job));
   const facts = jobFacts(job);
   facts.prepend(element('span', '', `Stopped at ${job.station}`));
   const bay = element('article', 'bay');
-  bay.append(bayColumn(ticketTag(job), jobTitle(job)), why, bayColumn(facts));
+  bay.append(bayColumn(ticketTag(job), jobTitle(job)), why, canTryAgain(job) ? bayColumn(facts, tryAgainControl(job)) : bayColumn(facts));
   return bay;
 }
 

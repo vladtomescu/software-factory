@@ -33,7 +33,8 @@ public sealed record JobCard(
     bool IsReleased,
     bool IsRunNext,
     bool IsOnHold,
-    bool WaitsOnReader);
+    bool WaitsOnReader,
+    IReadOnlyList<BlockerLink> OpenBlockers);
 
 /// <summary>A manual ticket that waits for Start.</summary>
 public sealed record PendingTicket(string Id, string Url, string Title);
@@ -43,7 +44,7 @@ public sealed record JobFile(string Name, long Size, DateTime WrittenAt);
 
 public sealed record JobDetail(JobCard Job, IReadOnlyList<JobFile> Files, IReadOnlyList<JobActionView> Actions);
 
-/// <summary>The board's whole state. <see cref="CanMerge"/> is true when the client has a merge script, so the board offers Merge. <see cref="IsQueuePaused"/> is true while he paused the queue.</summary>
+/// <summary>The board's whole state. <see cref="CanMerge"/> is true when the client has a merge script, so the board offers Merge. <see cref="IsQueuePaused"/> is true while he paused the queue. <see cref="PausedRetryMinutes"/> is how often the engine tries a paused job again.</summary>
 public sealed record BoardState(
     DisplayNames DisplayNames,
     int Rounds,
@@ -55,7 +56,8 @@ public sealed record BoardState(
     string? LastLoopError,
     string BoardTitle,
     bool CanMerge,
-    bool IsQueuePaused);
+    bool IsQueuePaused,
+    double PausedRetryMinutes);
 
 /// <summary>A panel in the board's state. <see cref="Pause"/> is set when a usage limit or an expired login stopped the last run, and the board shows the banner from it.</summary>
 public sealed record PanelSummary(string Name, string Title, bool IsRunning, string? FileDate, string? Problem, RunOutcome? Pause);
@@ -131,6 +133,7 @@ public static class BoardApi
         api.MapPost("/jobs/{id}/run-next", (string id, FactoryHost factory) => Act(factory, id, job => factory.Queue.RunNext(job.Id)));
         api.MapPost("/jobs/{id}/hold", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.Hold(job.Id)));
         api.MapPost("/jobs/{id}/resume", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.Resume(job.Id)));
+        api.MapPost("/jobs/{id}/try-again", (string id, FactoryHost factory) => Act(factory, id, job => factory.TryAgainNow(job.Id)));
         api.MapPost("/jobs/{id}/resync", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.Resync(job.Id)));
         api.MapPost("/jobs/{id}/reject", (string id, FactoryHost factory, IHostApplicationLifetime lifetime) =>
             ActAsync(factory, id, job => factory.Delivery.RejectAsync(job.Id, lifetime.ApplicationStopping)));
@@ -172,7 +175,8 @@ public static class BoardApi
             factory.LastLoopError,
             config.BoardTitle,
             config.MergeScript is not null,
-            factory.Queue.IsPaused);
+            factory.Queue.IsPaused,
+            factory.PausedRetry.TotalMinutes);
     }
 
     private static IResult SetQueuePaused(FactoryHost factory, bool isPaused)
@@ -421,7 +425,8 @@ public static class BoardApi
             job.IsReleased,
             job.RunNextAt is not null,
             job.IsOnHold,
-            WaitsOnReader(job));
+            WaitsOnReader(job),
+            job.OpenBlockers);
     }
 
     /// <summary>Tells whether the job needs his action now. The board counts these jobs in the page title.</summary>

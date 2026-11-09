@@ -21,7 +21,6 @@
   const NONE_WRITTEN = /^none\.?$/i;
   const DELIVERY_FIELDS = ['commitMessage', 'changeTitle', 'changeDescription'];
   const LONG_DIFF_LINES = 2000;
-  const LONG_CODE_CHARACTERS = 60;
   const OPEN_STATE_STORE = 'factory-board-open-parts';
 
   // The engine's limits. The engine closes a body too large for these, so the page refuses such a paste itself.
@@ -366,10 +365,7 @@
 
   /** Text nodes, with `quoted` parts in the code face. A long part stands on its own line, because it is a command to copy. */
   function inlineNodes(text) {
-    return text.split('`').map((part, index) => {
-      if (index % 2 === 0 || !part) return document.createTextNode(part);
-      return element('code', part.length > LONG_CODE_CHARACTERS ? 'command' : '', part);
-    });
+    return window.boardText.inlineNodes(text);
   }
 
   function proseBlock(text) {
@@ -679,11 +675,13 @@
     const approve = button('Approve', `${job.id}:approve`, 'button approve', node => act(node, () => post(jobPath(job.id, '/approve'))));
     approve.disabled = !delivery || isStarting;
     const hold = button('Hold', `${job.id}:hold`, 'button hold', node => act(node, () => post(jobPath(job.id, '/hold'))));
+    hold.disabled = isStarting;
     const reject = button('Reject', `${job.id}:reject`, 'button reject', node => {
       if (window.confirm('Reject this job? This removes its worktree and ends the job.')) {
         act(node, () => post(jobPath(job.id, '/reject')));
       }
     });
+    reject.disabled = isStarting;
     const row = element('div', 'decide-row');
     row.append(approve, hold, reject);
     const approveText = delivery
@@ -716,11 +714,19 @@
     return nodes;
   }
 
-  /** The engine does not retry a parked job while one of its actions runs, so the text must not promise a retry then. */
-  function pausedNote(actions) {
+  /** What he fixes first, and Try again now. The engine does not retry a parked job while one of its actions runs, so the text must not promise a retry then, and the button stays off. */
+  function tryAgainNodes(job, actions) {
     const running = actions.filter(action => action.isRunning).map(action => `"${action.label}"`);
-    if (running.length === 0) return note('The job is paused. The engine tries again by itself.');
-    return note(`The job is paused. The retry waits until ${running.join(' and ')} stops, then comes at the next interval.`);
+    const minutes = window.board.state.pausedRetryMinutes;
+    const fixFirst = job.parkedFor === 'Environment'
+      ? 'Fix the cause shown above, for example start Docker, then try again.'
+      : job.isLoginFailure ? 'Sign in again, then try again.' : 'Try again once the usage limit has lifted.';
+    const retry = running.length === 0
+      ? `The engine also tries again by itself every ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`
+      : `The retry waits until ${running.join(' and ')} stops, then comes at the next interval.`;
+    const tryAgain = button('Try again now', `${job.id}:try-again`, 'button', node => act(node, () => post(jobPath(job.id, '/try-again'))));
+    tryAgain.disabled = running.length > 0;
+    return [note(`The job is paused. ${fixFirst} ${retry}`), tryAgain];
   }
 
   function decisionWhenParked(job, actions) {
@@ -736,9 +742,9 @@
         return [note('The job waits for you to run this command yourself.'), codeBlock(job.reason ?? '', `${job.id}:copy`), result.label, result.box, sendButton('Send result', job.id, result, 'answer')];
       }
       case 'Blocker':
-        return [note('The job waits on a blocker. It starts by itself when the blocker is done.'), element('div', 'job-text', clientWords(job.reason ?? ''))];
+        return [note('The job waits on a blocker. It starts by itself when the blocker is done.'), reasonLine(job, 'job-text')];
       default:
-        return [pausedNote(actions), element('div', 'job-text', clientWords(job.reason ?? ''))];
+        return [element('div', 'job-text', clientWords(job.reason ?? '')), ...tryAgainNodes(job, actions)];
     }
   }
 

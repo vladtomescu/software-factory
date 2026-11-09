@@ -68,7 +68,7 @@ public sealed class DeliveryService
     /// <param name="cleanup">Calls the client's cleanup script. Pass <c>ClientScripts.CleanupAsync</c>.</param>
     /// <param name="releaseBlockedJobs">Asks the tickets again, so a job that waited on the merged ticket starts now. Pass <c>QueueService.PollAsync</c>.</param>
     /// <param name="stopJobActions">Stops the client job actions of a job that moved on. Pass <c>JobActionService.StopIfJobMovedOnAsync</c>.</param>
-    /// <param name="isJobActionStarting">Tells whether a job action still starts, so Merge and Approve wait. Pass <c>JobActionService.IsStarting</c>.</param>
+    /// <param name="isJobActionStarting">Tells whether a job action still starts, so Merge, Approve, Hold and Reject wait. Pass <c>JobActionService.IsStarting</c>.</param>
     /// <param name="stopJobActionsBeforeMerge">Stops every job action of a job that stays at Deliver, and refuses while one starts. Pass <c>JobActionService.StopForJobAsync</c>.</param>
     public DeliveryService(
         JobStore store,
@@ -120,11 +120,7 @@ public sealed class DeliveryService
     {
         lock (_moveLock)
         {
-            if (_isJobActionStarting(jobId))
-            {
-                throw new JobActionRefusedException($"Testing of job {jobId} is still starting. Wait until it has started, then Approve again.");
-            }
-
+            RefuseWhileTestingStarts(jobId, "Approve");
             JobRecord moved = _machine.Apply(LoadJob(jobId), new JobMove.Approve());
             string deliveryFile = Path.Combine(_store.GetJobFolder(jobId), StationRunner.DeliveryFileName);
             if (!File.Exists(deliveryFile) || !StationRunner.HasDeliveryFields(deliveryFile))
@@ -168,9 +164,10 @@ public sealed class DeliveryService
 
     /// <summary>Ends the job at You and removes its worktree. It writes nothing to the tracker or the code host. A cleanup that fails stays in <see cref="JobProblems"/>, and the job stays in <see cref="GetPendingWrapUps"/>.</summary>
     /// <exception cref="IllegalJobMoveException">The job does not wait at You.</exception>
-    /// <exception cref="JobActionRefusedException">The job still has an open change, which Reject may not touch and must not leave behind without a job. He closes it first, and the job stays at You.</exception>
+    /// <exception cref="JobActionRefusedException">The job still has an open change, which Reject may not touch and must not leave behind without a job. He closes it first, and the job stays at You. Or a job action still starts.</exception>
     public async Task<JobRecord> RejectAsync(string jobId, CancellationToken cancellationToken = default)
     {
+        RefuseWhileTestingStarts(jobId, "Reject");
         JobRecord job = LoadJob(jobId);
         if (job.Station == Station.You && JobStateMachine.HasOpenChange(job))
         {
@@ -234,9 +231,21 @@ public sealed class DeliveryService
 
     /// <summary>Takes his Hold: the job stays at You with its worktree, branch and proofs, and waits on nobody until <see cref="Resume"/>.</summary>
     /// <exception cref="IllegalJobMoveException">The job does not wait at You, or it is held already.</exception>
+    /// <exception cref="JobActionRefusedException">A job action still starts.</exception>
     public JobRecord Hold(string jobId)
     {
+        RefuseWhileTestingStarts(jobId, "Hold");
+
         return Move(jobId, new JobMove.Hold());
+    }
+
+    /// <summary>A starting job action would outlive a move that should stop it, so Approve, Hold and Reject wait until it has started.</summary>
+    private void RefuseWhileTestingStarts(string jobId, string decision)
+    {
+        if (_isJobActionStarting(jobId))
+        {
+            throw new JobActionRefusedException($"Testing of job {jobId} is still starting. Wait until it has started, then {decision} again.");
+        }
     }
 
     /// <summary>Takes his Resume: the held job waits at You again.</summary>

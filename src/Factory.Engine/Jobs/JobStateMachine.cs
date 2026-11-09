@@ -50,7 +50,8 @@ public abstract record JobMove
     /// <summary>The merged change reached a release, as the client's release script read it.</summary>
     public sealed record Released : JobMove;
 
-    public sealed record Park(ParkReason For, string Reason, bool IsLoginFailure = false) : JobMove;
+    /// <summary>The job parks. <paramref name="OpenBlockers"/> names what a job parked for a blocker waits on.</summary>
+    public sealed record Park(ParkReason For, string Reason, bool IsLoginFailure = false, IReadOnlyList<BlockerLink>? OpenBlockers = null) : JobMove;
 
     public sealed record BlockersDone : JobMove;
 
@@ -108,7 +109,7 @@ public sealed class JobStateMachine
             JobMove.ChangeMerged when HasOpenChange(job) => Enter(job, Station.Merged) with { ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false, IsOnHold = false },
             JobMove.ChangeClosed closed when HasOpenChange(job) => job with { Station = Station.You, ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false, IsOnHold = false, Reason = closed.Reason, ChangeUrl = null, ChangeNextStep = null },
             JobMove.Released when job is { Station: Station.Merged, IsReleased: false } => job with { IsReleased = true },
-            JobMove.Park park when CanPark(job, park.For) => job with { ParkedFor = park.For, Reason = park.Reason, IsLoginFailure = park.IsLoginFailure },
+            JobMove.Park park when CanPark(job, park.For) => job with { ParkedFor = park.For, Reason = park.Reason, IsLoginFailure = park.IsLoginFailure, OpenBlockers = park.OpenBlockers ?? [] },
             JobMove.BlockersDone when job.ParkedFor is ParkReason.Blocker => Unpark(job),
             JobMove.RunNext next when IsActiveAt(job, Station.Queue) => job with { RunNextAt = next.At },
             JobMove.Answer when job.ParkedFor is ParkReason.Question or ParkReason.Command => Unpark(job),
@@ -165,7 +166,7 @@ public sealed class JobStateMachine
 
     private static JobRecord Unpark(JobRecord job)
     {
-        return job with { ParkedFor = null, IsLoginFailure = false, Reason = null };
+        return job with { ParkedFor = null, IsLoginFailure = false, Reason = null, OpenBlockers = [] };
     }
 
     private static JobRecord Restart(JobRecord job)

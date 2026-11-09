@@ -391,6 +391,73 @@ public sealed class QueueServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task PollAsync_TicketNamesNoOpenBlockers_ParksWithTheGeneralReason()
+    {
+        _tickets.Add(Ticket("t1", blockersDone: false));
+        QueueService queue = NewQueue();
+
+        await queue.PollAsync();
+
+        JobRecord job = Assert.Single(Store.LoadAll());
+        Assert.Equal("Waiting for blockers to finish.", job.Reason);
+        Assert.Empty(job.OpenBlockers);
+    }
+
+    [Fact]
+    public async Task PollAsync_TicketNamesOpenBlockers_TheReasonNamesThemAndTheJobKeepsTheirLinks()
+    {
+        JsonObject ticket = Ticket("t1", blockersDone: false);
+        ticket["openBlockers"] = new JsonArray(
+            new JsonObject { ["ref"] = "group/a#1", ["url"] = "https://tracker.test/group/a/1" },
+            new JsonObject { ["ref"] = "not-a-reference", ["url"] = "" },
+            new JsonObject { ["url"] = "https://tracker.test/no-ref" });
+        _tickets.Add(ticket);
+        QueueService queue = NewQueue();
+
+        await queue.PollAsync();
+
+        JobRecord job = Assert.Single(Store.LoadAll());
+        Assert.Equal("Waits for group/a#1, not-a-reference.", job.Reason);
+        Assert.Equal([new BlockerLink("group/a#1", "https://tracker.test/group/a/1"), new BlockerLink("not-a-reference", null)], job.OpenBlockers);
+    }
+
+    [Fact]
+    public async Task PollAsync_OneOfTwoBlockersFinishes_TheReasonNamesOnlyTheOpenOne()
+    {
+        JsonObject ticket = Ticket("t1", blockersDone: false);
+        ticket["openBlockers"] = new JsonArray(new JsonObject { ["ref"] = "group/a#1", ["url"] = "u1" }, new JsonObject { ["ref"] = "group/a#2", ["url"] = "u2" });
+        _tickets.Add(ticket);
+        QueueService queue = NewQueue();
+        await queue.PollAsync();
+
+        _tickets[0]["openBlockers"] = new JsonArray(new JsonObject { ["ref"] = "group/a#2", ["url"] = "u2" });
+        await queue.PollAsync();
+
+        JobRecord job = Assert.Single(Store.LoadAll());
+        Assert.Equal(ParkReason.Blocker, job.ParkedFor);
+        Assert.Equal("Waits for group/a#2.", job.Reason);
+        Assert.Equal([new BlockerLink("group/a#2", "u2")], job.OpenBlockers);
+    }
+
+    [Fact]
+    public async Task PollAsync_BlockersDone_ClearsTheOpenBlockers()
+    {
+        JsonObject ticket = Ticket("t1", blockersDone: false);
+        ticket["openBlockers"] = new JsonArray(new JsonObject { ["ref"] = "group/a#1", ["url"] = "u1" });
+        _tickets.Add(ticket);
+        QueueService queue = NewQueue();
+        await queue.PollAsync();
+
+        _tickets[0]["blockersDone"] = true;
+        _tickets[0]["openBlockers"] = new JsonArray();
+        await queue.PollAsync();
+
+        JobRecord job = Assert.Single(Store.LoadAll());
+        Assert.Null(job.ParkedFor);
+        Assert.Empty(job.OpenBlockers);
+    }
+
+    [Fact]
     public async Task PollAsync_BlockersDone_ReleasesTheParkedJob()
     {
         _tickets.Add(Ticket("t1", blockersDone: false));

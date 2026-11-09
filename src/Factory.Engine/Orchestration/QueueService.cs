@@ -13,8 +13,8 @@ public enum TicketStartMode
     Manual,
 }
 
-/// <summary>One ticket as the client's tickets script reports it.</summary>
-public sealed record QueuedTicket(string Id, string Url, string Title, string Text, TicketStartMode StartMode, bool BlockersDone);
+/// <summary>One ticket as the client's tickets script reports it. <see cref="OpenBlockers"/> is empty when the script names none, as an older script does.</summary>
+public sealed record QueuedTicket(string Id, string Url, string Title, string Text, TicketStartMode StartMode, bool BlockersDone, IReadOnlyList<BlockerLink> OpenBlockers);
 
 /// <summary>What happened to a start request for one ticket address.</summary>
 public enum StartOutcome
@@ -238,7 +238,7 @@ public sealed class QueueService
         _store.SaveTicket(id, $"{ticket.Id}: {ticket.Title.ReplaceLineEndings(" ")}\n\n{ticket.Text}");
         _store.Save(job);
 
-        return ticket.BlockersDone ? job : Move(job, new JobMove.Park(ParkReason.Blocker, BlockerReason));
+        return ticket.BlockersDone ? job : Move(job, ParkForBlockers(ticket));
     }
 
     private void SyncBlockers(JobRecord job, QueuedTicket ticket)
@@ -254,8 +254,21 @@ public sealed class QueueService
         }
         else if (job.ParkedFor is null && !ticket.BlockersDone)
         {
-            Move(job, new JobMove.Park(ParkReason.Blocker, BlockerReason));
+            Move(job, ParkForBlockers(ticket));
         }
+        else if (job.ParkedFor == ParkReason.Blocker && !job.OpenBlockers.SequenceEqual(ticket.OpenBlockers))
+        {
+            // One of several blockers finished: the job parks again at once, so its reason names only the open ones.
+            _store.Save(_machine.Apply(_machine.Apply(job, new JobMove.BlockersDone()), ParkForBlockers(ticket)));
+        }
+    }
+
+    /// <summary>The reason names each open blocker. A script that names none gives the general reason.</summary>
+    private static JobMove.Park ParkForBlockers(QueuedTicket ticket)
+    {
+        string reason = ticket.OpenBlockers.Count == 0 ? BlockerReason : $"Waits for {string.Join(", ", ticket.OpenBlockers.Select(blocker => blocker.Ref))}.";
+
+        return new JobMove.Park(ParkReason.Blocker, reason, OpenBlockers: ticket.OpenBlockers);
     }
 
     private JobRecord Move(JobRecord job, JobMove move)
@@ -321,7 +334,7 @@ public sealed class QueueService
         return true;
     }
 
-    /// <summary>Returns null for an entry without an id or an address. An unknown start mode counts as manual, so a typo never starts work by itself. A missing blocker flag counts as not done.</summary>
+    /// <summary>Returns null for an entry without an id or an address. An unknown start mode counts as manual, so a typo never starts work by itself. A missing blocker flag counts as not done. A blocker entry without a reference is skipped, and an empty address counts as none.</summary>
     private static QueuedTicket? ParseTicket(JsonElement item)
     {
         if (item.ValueKind != JsonValueKind.Object)
@@ -339,7 +352,22 @@ public sealed class QueueService
         TicketStartMode mode = string.Equals(GetString(item, "startMode"), "auto", StringComparison.OrdinalIgnoreCase) ? TicketStartMode.Auto : TicketStartMode.Manual;
         bool blockersDone = GetProperty(item, "blockersDone") is { ValueKind: JsonValueKind.True };
 
-        return new QueuedTicket(id, url, GetString(item, "title") ?? id, GetString(item, "text") ?? string.Empty, mode, blockersDone);
+        return new QueuedTicket(id, url, GetString(item, "title") ?? id, GetString(item, "text") ?? string.Empty, mode, blockersDone, ParseBlockers(item));
+    }
+
+    private static List<BlockerLink> ParseBlockers(JsonElement item)
+    {
+        if (GetProperty(item, "openBlockers") is not { ValueKind: JsonValueKind.Array } blockers)
+        {
+            return [];
+        }
+
+        return
+        [
+            .. blockers.EnumerateArray()
+                .Where(blocker => blocker.ValueKind == JsonValueKind.Object && !string.IsNullOrWhiteSpace(GetString(blocker, "ref")))
+                .Select(blocker => new BlockerLink(GetString(blocker, "ref")!, GetString(blocker, "url") is { Length: > 0 } address ? address : null)),
+        ];
     }
 
     private static string? GetString(JsonElement item, string name)

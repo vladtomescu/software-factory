@@ -270,7 +270,7 @@ public sealed class StationRunnerTests : IDisposable
         Assert.Equal([JobFolder], _prepareCalls);
         Assert.Equal([JobFolder], _checksCalls);
         Assert.StartsWith("# Gate: passed", File.ReadAllText(RoundFile(1, StationRunner.GateFileName)));
-        Assert.Equal(job, Saved with { DeniedCommands = job.DeniedCommands });
+        Assert.Equal(job, Saved with { DeniedCommands = job.DeniedCommands, OpenBlockers = job.OpenBlockers });
     }
 
     [Fact]

@@ -20,6 +20,9 @@ public sealed record JobRecord
     /// <summary>Why the job parked, failed its round or returned to You. The next move clears it, so it always describes the latest move.</summary>
     public string? Reason { get; init; }
 
+    /// <summary>The blockers a job parked for <see cref="ParkReason.Blocker"/> waits on, as the client's tickets script named them. Empty otherwise, and empty when the script names none.</summary>
+    public IReadOnlyList<BlockerLink> OpenBlockers { get; init; } = [];
+
     /// <summary>When he asked this queued job to start before the others, otherwise null. The latest ask starts first.</summary>
     public DateTimeOffset? RunNextAt { get; init; }
 
@@ -62,3 +65,6 @@ public sealed record JobRecord
     /// <summary>True once the client's release script says the merged change reached a release. The job then leaves the board, and its folder stays.</summary>
     public bool IsReleased { get; init; }
 }
+
+/// <summary>One open blocker of a ticket: its reference and the address of its issue. <see cref="Url"/> is null for text that is no reference.</summary>
+public sealed record BlockerLink(string Ref, string? Url);

@@ -86,6 +86,21 @@ public sealed class FactoryHost : BackgroundService
     /// <summary>The jobs whose last work threw. The board shows the message on the job's card.</summary>
     public IReadOnlyDictionary<string, JobFault> JobFaults => _faults;
 
+    /// <summary>How often the engine tries again the jobs that a usage limit, a login failure or an environment failure parked. The board names it.</summary>
+    public TimeSpan PausedRetry => _timings.PausedRetry;
+
+    /// <summary>His Try again now for a job that a usage limit, a login failure or an environment failure parked. The loop runs its station again on the next tick.</summary>
+    /// <exception cref="InvalidOperationException">A job action runs for the job, which the retry would stop, or the job waits for none of these.</exception>
+    public JobRecord TryAgainNow(string jobId)
+    {
+        if (Actions.HasRunningAction(jobId))
+        {
+            throw new InvalidOperationException($"Job {jobId} has a running action. Stop it first, then try again.");
+        }
+
+        return Stations.TryAgain(jobId);
+    }
+
     /// <summary>The problem of the loop's last pass, or null when it worked. The loop keeps going, and the board shows the text.</summary>
     public string? LastLoopError => Volatile.Read(ref _lastLoopError);
 

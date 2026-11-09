@@ -417,7 +417,7 @@ public sealed class WholeJobTests : IDisposable
             await TestProcesses.AssertEndsAsync(sleeperId);
         }
 
-        Assert.Equal(beforeKill, _store.Load(JobId)! with { DeniedCommands = beforeKill.DeniedCommands });
+        Assert.Equal(beforeKill, _store.Load(JobId)! with { DeniedCommands = beforeKill.DeniedCommands, OpenBlockers = beforeKill.OpenBlockers });
         Assert.DoesNotContain(ReadRunLog(JobId), entry => entry.Agent == CodeReviewer);
 
         FakeRunner afterRestart = new(_store);

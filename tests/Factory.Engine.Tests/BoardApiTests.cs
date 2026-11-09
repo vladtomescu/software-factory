@@ -757,6 +757,61 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
+    public async Task TryAgain_JobParkedForItsEnvironment_UnparksIt()
+    {
+        AddJob("try-again-1", Station.Deliver, job => job with { ParkedFor = ParkReason.Environment, Reason = "Docker is not running." });
+
+        HttpResponseMessage response = await _client.PostAsync("/api/jobs/try-again-1/try-again", null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        JsonElement card = await ReadJsonAsync(response);
+        Assert.Equal(JsonValueKind.Null, card.GetProperty("parkedFor").ValueKind);
+        Assert.Equal("Deliver", card.GetProperty("station").GetString());
+    }
+
+    [Fact]
+    public async Task TryAgain_JobNotPausedOrUnknown_IsRefused()
+    {
+        AddJob("try-again-2", Station.You);
+        AddJob("try-again-3", Station.Queue, job => job with { ParkedFor = ParkReason.Blocker, Reason = "Waits." });
+
+        Assert.Equal(HttpStatusCode.Conflict, (await _client.PostAsync("/api/jobs/try-again-2/try-again", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await _client.PostAsync("/api/jobs/try-again-3/try-again", null)).StatusCode);
+        Assert.Equal(ParkReason.Blocker, _factory.Host.Store.Load("try-again-3")!.ParkedFor);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/api/jobs/nope/try-again", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task TryAgain_JobActionRuns_IsRefusedAndTheJobStaysParked()
+    {
+        string folder = AddJob("try-again-4", Station.Deliver, job => job with { ParkedFor = ParkReason.Environment, WorktreeFolder = "worktree" });
+        File.WriteAllText(Path.Combine(folder, "spec.md"), UiSpec);
+
+        HttpResponseMessage started = await _client.PostAsync("/api/jobs/try-again-4/action/sandbox", null);
+        HttpResponseMessage refused = await _client.PostAsync("/api/jobs/try-again-4/try-again", null);
+        await _client.PostAsync("/api/jobs/try-again-4/action/sandbox/stop", null);
+
+        Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Contains("running action", (await ReadJsonAsync(refused)).GetProperty("error").GetString());
+        Assert.Equal(ParkReason.Environment, _factory.Host.Store.Load("try-again-4")!.ParkedFor);
+    }
+
+    [Fact]
+    public async Task GetState_BlockedJob_ShowsItsOpenBlockersAndTheRetryInterval()
+    {
+        AddJob("blocked-1", Station.Queue, job => job with { ParkedFor = ParkReason.Blocker, Reason = "Waits for group/repo#1.", OpenBlockers = [new BlockerLink("group/repo#1", "https://tracker.test/group/repo/1")] });
+
+        JsonElement state = await GetJsonAsync("/api/state");
+
+        JsonElement card = state.GetProperty("jobs").EnumerateArray().Single(job => job.GetProperty("id").GetString() == "blocked-1");
+        JsonElement blocker = Assert.Single(card.GetProperty("openBlockers").EnumerateArray());
+        Assert.Equal("group/repo#1", blocker.GetProperty("ref").GetString());
+        Assert.Equal("https://tracker.test/group/repo/1", blocker.GetProperty("url").GetString());
+        Assert.True(state.GetProperty("pausedRetryMinutes").GetDouble() > 0);
+    }
+
+    [Fact]
     public async Task JobAction_NotAtYouOrNoSurface_ReturnsConflict()
     {
         string building = AddJob("action-2", Station.Build);
