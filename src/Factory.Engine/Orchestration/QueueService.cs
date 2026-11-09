@@ -52,7 +52,7 @@ public sealed class QueueService
     private string? _lastPollError;
 
     /// <param name="tickets">Calls the client's tickets script: no address lists tickets, an address returns that one ticket or is refused. Pass <c>ClientScripts.TicketsAsync</c>.</param>
-    /// <param name="concurrency">How many jobs may sit at Spec, Build, Verify or Review at once.</param>
+    /// <param name="concurrency">How many jobs may sit at Spec, Build, Verify or Review at once. A parked job holds no slot, so a question to him never stops the queue.</param>
     /// <param name="pollInterval">The wait between two polls. Defaults to <see cref="DefaultPollInterval"/>.</param>
     /// <param name="delay">Waits between polls. Tests pass one that returns at once.</param>
     public QueueService(
@@ -206,7 +206,7 @@ public sealed class QueueService
     public IReadOnlyList<JobRecord> GetStartable()
     {
         IReadOnlyList<JobRecord> jobs = _store.LoadAll();
-        int running = jobs.Count(job => !job.IsRejected && job.Station is Station.Spec or Station.Build or Station.Verify or Station.Review);
+        int running = jobs.Count(job => !job.IsRejected && job.ParkedFor is null && job.Station is Station.Spec or Station.Build or Station.Verify or Station.Review);
         int free = _concurrency - running;
         if (free <= 0)
         {

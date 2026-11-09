@@ -322,6 +322,18 @@ public sealed class QueueServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetStartable_JobParkedForAQuestion_HoldsNoSlot()
+    {
+        _tickets.AddRange([Ticket("t1"), Ticket("t2")]);
+        QueueService queue = NewQueue(concurrency: 1);
+        await queue.PollAsync();
+        JobStore store = Store;
+        store.Save(store.Load("t1")! with { Station = Station.Spec, ParkedFor = ParkReason.Question, Reason = "QUESTION" });
+
+        Assert.Equal("t2", Assert.Single(queue.GetStartable()).Id);
+    }
+
+    [Fact]
     public async Task GetStartable_FreeSlots_ReturnsAtMostTheFreeCount()
     {
         _tickets.AddRange([Ticket("t1"), Ticket("t2"), Ticket("t3")]);
