@@ -86,6 +86,26 @@ Optional scripts: the merge script, the release script, the panel collect script
 
 `clients/textfile` is a complete working client. Copy it as a starting point. Its README lists each script's exact output.
 
+## Measure job time
+
+Each job folder holds a `timeline.jsonl`, one JSON line per event:
+
+- `state`: a save that moved the job. It holds `station`, `round`, `parkedFor`, `onHold`, `rejected`, `deliveryPending`, `mergeSent` and `released`. A save that changes none of them writes no line.
+- `action-started` and `action-stopped`: a job action's click and the removal of its marker. The `action` field holds the action's name.
+
+`scripts/job-time.ps1` shows one row per job: its active hours next to the issue's estimate and the spec's estimate.
+
+```powershell
+./scripts/job-time.ps1 -JobsFolder <client>/jobs -EstimatesFile <client>/estimates.jsonl
+```
+
+- `AgentHours`: the union of the runs in `runs.jsonl`. A run's `at` is its end, so it spans `durationMilliseconds` before it.
+- `TestingHours`: each job action's start to its stop. `TestingFlag` marks a pair longer than `-TestingFlagHours` (default 2) or a start without a stop, which counts nothing.
+- `AnswerHours`: each stay parked for a question or a command, capped at `-QuestionCapMinutes` (default 30).
+- `TotalHours` is their sum. Waiting time in the queue, at You, at Deliver or in other parks never counts.
+- `IssueEstimate` comes from the last line of `estimates.jsonl` for the ticket. `SpecSize` and `SpecEstimate` come from the `SIZE:` and `HOURS:` lines of `spec.md`, which the spec writer writes when the client's spec-writer prompt asks for them.
+- `-AsObject` returns the rows as objects. A job without `timeline.jsonl` still shows its agent hours and estimates.
+
 ## Run the tests
 
 ```powershell

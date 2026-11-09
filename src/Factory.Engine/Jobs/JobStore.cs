@@ -59,11 +59,12 @@ public sealed class JobStore
         }
     }
 
-    /// <summary>Writes the record to a temp file, then renames it over <c>job.json</c>.</summary>
+    /// <summary>Writes the record to a temp file, then renames it over <c>job.json</c>. A save that moved the job adds a line to <c>timeline.jsonl</c>.</summary>
     public void Save(JobRecord job)
     {
         string folder = GetJobFolder(job.Id);
         Directory.CreateDirectory(folder);
+        JobRecord? previous = Load(job.Id);
 
         string target = Path.Combine(folder, JobFileName);
         string temp = target + TempSuffix;
@@ -80,6 +81,8 @@ public sealed class JobStore
 
             return true;
         });
+
+        JobTimeline.AppendStateIfChanged(this, previous, job);
     }
 
     /// <summary>Returns the job, or null when the folder has no <c>job.json</c>.</summary>

@@ -371,6 +371,41 @@ public sealed class JobActionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task StopAsync_AfterAStart_AddsTheStartAndTheStopToTheTimeline()
+    {
+        AddJob(Station.You);
+        await _service.StartAsync(JobId, Sandbox).WaitAsync(Bound);
+
+        await _service.StopAsync(JobId, Sandbox).WaitAsync(Bound);
+        await _service.StopAsync(JobId, Sandbox).WaitAsync(Bound);
+
+        Assert.Equal(["action-started:sandbox", "action-stopped:sandbox"], ActionLines());
+    }
+
+    [Fact]
+    public async Task StartAsync_ScriptFails_AddsTheStartAndTheStopToTheTimeline()
+    {
+        AddJob(Station.You);
+        _results.Enqueue(Script(1, stderr: "no port"));
+
+        await _service.StartAsync(JobId, Sandbox).WaitAsync(Bound);
+
+        Assert.Equal(["action-started:sandbox", "action-stopped:sandbox"], ActionLines());
+    }
+
+    [Fact]
+    public async Task StopAsync_ScriptFails_AddsNoStopToTheTimeline()
+    {
+        AddJob(Station.You);
+        await _service.StartAsync(JobId, Sandbox).WaitAsync(Bound);
+        _results.Enqueue(Script(2, stderr: "stuck"));
+
+        await _service.StopAsync(JobId, Sandbox).WaitAsync(Bound);
+
+        Assert.Equal(["action-started:sandbox"], ActionLines());
+    }
+
+    [Fact]
     public async Task StopIfJobMovedOnAsync_JobStillAtYou_LeavesItRunning()
     {
         AddJob(Station.You);
@@ -951,6 +986,16 @@ public sealed class JobActionServiceTests : IDisposable
         _store.SaveTicket(JobId, $"{JobId}: Title");
         _store.Save(change?.Invoke(job) ?? job);
         File.WriteAllText(Path.Combine(_store.GetJobFolder(JobId), "spec.md"), "# Spec\n\n## Rating\nRISK: low\nSURFACES: security\n\nREADY\n");
+    }
+
+    /// <summary>Returns the action lines of <c>timeline.jsonl</c> as kind and action name. The state lines of the job's saves are left out.</summary>
+    private List<string> ActionLines()
+    {
+        return File.ReadAllLines(Path.Combine(_store.GetJobFolder(JobId), JobTimeline.FileName))
+            .Select(line => JsonNode.Parse(line)!)
+            .Where(line => (string)line["kind"]! != "state")
+            .Select(line => $"{(string)line["kind"]!}:{(string)line["action"]!}")
+            .ToList();
     }
 
     private bool MarkerExists()

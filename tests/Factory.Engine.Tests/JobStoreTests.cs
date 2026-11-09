@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Factory.Engine.Jobs;
 using Xunit;
 
@@ -18,6 +19,11 @@ public sealed class JobStoreTests : IDisposable
     private static JobRecord NewJob(string id, Station station = Station.Queue)
     {
         return new JobRecord { Id = id, TicketId = "t-" + id, TicketUrl = "https://tracker.test/" + id, Station = station };
+    }
+
+    private string[] ReadTimeline(string id)
+    {
+        return File.ReadAllLines(Path.Combine(_root, id, JobTimeline.FileName));
     }
 
     [Fact]
@@ -118,6 +124,50 @@ public sealed class JobStoreTests : IDisposable
         JobStore store = new(_root);
         Assert.Null(store.Load("job-1"));
         Assert.Empty(store.LoadAll());
+    }
+
+    [Fact]
+    public void Save_FirstSaveAndEachMove_AddsOneStateLineEach()
+    {
+        JobStore store = new(_root);
+
+        store.Save(NewJob("job-1"));
+        store.Save(NewJob("job-1", Station.Build) with { Round = 2, ParkedFor = ParkReason.Question, MergeSentAt = DateTimeOffset.UtcNow });
+
+        string[] lines = ReadTimeline("job-1");
+        Assert.Equal(2, lines.Length);
+        Assert.Contains("\"kind\":\"state\",\"station\":\"Queue\",\"round\":0,\"parkedFor\":null,", lines[0]);
+        using JsonDocument moved = JsonDocument.Parse(lines[1]);
+        JsonElement root = moved.RootElement;
+        Assert.Equal("state", root.GetProperty("kind").GetString());
+        Assert.Equal("Build", root.GetProperty("station").GetString());
+        Assert.Equal(2, root.GetProperty("round").GetInt32());
+        Assert.Equal("Question", root.GetProperty("parkedFor").GetString());
+        Assert.True(root.GetProperty("mergeSent").GetBoolean());
+        Assert.False(root.GetProperty("onHold").GetBoolean());
+        Assert.True(root.GetProperty("at").GetDateTimeOffset() <= DateTimeOffset.UtcNow);
+    }
+
+    [Fact]
+    public void Save_NoTrackedFieldChanges_AddsNoLine()
+    {
+        JobStore store = new(_root);
+        store.Save(NewJob("job-1", Station.Build));
+
+        store.Save(NewJob("job-1", Station.Build) with { Reason = "denied", DeniedCommands = ["rm"], ChangeUrl = "https://host.test/c/1" });
+
+        Assert.Single(ReadTimeline("job-1"));
+    }
+
+    [Fact]
+    public void Save_ReplaceFails_AddsNoLine()
+    {
+        new JobStore(_root).Save(NewJob("job-1", Station.Build));
+
+        JobStore crashing = new(_root, (_, _) => throw new IOException("power loss"));
+        Assert.Throws<IOException>(() => crashing.Save(NewJob("job-1", Station.Verify)));
+
+        Assert.Single(ReadTimeline("job-1"));
     }
 
     [Fact]

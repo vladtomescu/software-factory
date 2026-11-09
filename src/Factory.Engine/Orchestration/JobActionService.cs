@@ -103,6 +103,7 @@ public sealed class JobActionService
             }
 
             WriteMarker(jobId, action, new Marker(IsStarting: true, Output: null));
+            JobTimeline.AppendActionStarted(_store, jobId, action.Name);
             ScriptResult result = await _runScript(action, true, _store.GetJobFolder(jobId), cancellationToken);
             if (result.Outcome == ScriptOutcome.Success)
             {
@@ -114,7 +115,7 @@ public sealed class JobActionService
             }
             else
             {
-                File.Delete(MarkerPath(jobId, action));
+                DeleteMarker(jobId, action);
             }
 
             return result;
@@ -281,7 +282,7 @@ public sealed class JobActionService
         ScriptResult result = await _runScript(action, false, _store.GetJobFolder(jobId), cancellationToken);
         if (result.Outcome == ScriptOutcome.Success)
         {
-            File.Delete(MarkerPath(jobId, action));
+            DeleteMarker(jobId, action);
             _problems.TryRemove(jobId, out _);
             _retryAt.TryRemove(jobId, out _);
         }
@@ -329,6 +330,19 @@ public sealed class JobActionService
     private void WriteMarker(string jobId, JobActionConfig action, Marker marker)
     {
         File.WriteAllText(MarkerPath(jobId, action), JsonSerializer.Serialize(marker), new UTF8Encoding(false));
+    }
+
+    /// <summary>Removes the marker, so the action no longer runs, and adds the stop to <c>timeline.jsonl</c>. A stop of an action that did not run adds nothing.</summary>
+    private void DeleteMarker(string jobId, JobActionConfig action)
+    {
+        string path = MarkerPath(jobId, action);
+        if (!File.Exists(path))
+        {
+            return;
+        }
+
+        File.Delete(path);
+        JobTimeline.AppendActionStopped(_store, jobId, action.Name);
     }
 
     private string MarkerPath(string jobId, JobActionConfig action)

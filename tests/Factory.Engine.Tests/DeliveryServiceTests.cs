@@ -1000,6 +1000,7 @@ public sealed class DeliveryServiceTests : IDisposable
 
         Assert.True(File.Exists(JobFile(JobStore.TicketFileName)));
         Assert.True(File.Exists(JobFile(StationRunner.RunsFileName)));
+        Assert.True(File.Exists(JobFile(JobTimeline.FileName)));
         Assert.False(File.Exists(JobFile(DeliveryService.FeedbackFileName)));
         Assert.False(File.Exists(JobFile(DeliveryService.CleanupFileName)));
         Assert.False(Directory.Exists(Path.Combine(JobFolder, StationRunner.RoundFolderName(1))));
