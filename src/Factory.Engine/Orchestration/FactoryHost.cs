@@ -56,6 +56,7 @@ public sealed class FactoryHost : BackgroundService
         _timings = timings ?? new FactoryHostTimings();
         _log = log ?? Console.Error;
         _concurrency = config.Concurrency;
+        Config = config;
 
         ClientScripts scripts = new(config);
         JobStateMachine machine = new(config.Rounds);
@@ -66,6 +67,9 @@ public sealed class FactoryHost : BackgroundService
         Delivery = new DeliveryService(Store, machine, Stations, scripts.DeliverAsync, scripts.ChangeStateAsync, scripts.CleanupAsync, Queue.PollAsync, Actions.StopIfJobMovedOnAsync);
         Releases = new ReleaseService(Store, machine, config.ReleaseScript is null ? null : scripts.ReleaseStateAsync, TimeSpan.FromMinutes(config.ReleasePollMinutes));
     }
+
+    /// <summary>The client's settings the host runs with.</summary>
+    public ClientConfig Config { get; }
 
     public ReleaseService Releases { get; }
 

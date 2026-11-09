@@ -31,6 +31,9 @@ public sealed record PanelConfig(string Name, string Title, string CollectScript
     public const string DatePlaceholder = "{date}";
 }
 
+/// <summary>The project of a ticket and the ticket's number inside it. <see cref="Project"/> is null when the ticket id holds no project path, and <see cref="Number"/> is then the whole id.</summary>
+public sealed record TicketProject(string? Project, string Number);
+
 /// <summary>A job action offered for one surface, started and stopped by client scripts.</summary>
 public sealed record JobActionConfig(string Surface, string Name, string Label, string StartScript, string StopScript);
 
@@ -63,6 +66,9 @@ public sealed partial record ClientConfig
     private const string MergeScriptField = "mergeScript";
     private const string ReleaseScriptField = "releaseScript";
     private const string ReleasePollField = "releasePollMinutes";
+    private const string ProjectNamesField = "projectNames";
+    private const char ProjectNumberSeparator = '#';
+    private const char ProjectPathSeparator = '/';
 
     public const double DefaultReleasePollMinutes = 30;
 
@@ -163,6 +169,9 @@ public sealed partial record ClientConfig
     /// <summary>The minutes between two release checks of one merged job. The first check runs at once. Optional in <c>client.json</c>.</summary>
     public double ReleasePollMinutes { get; init; } = DefaultReleasePollMinutes;
 
+    /// <summary>Display name per project path. Optional in <c>client.json</c>: a project missing from it shows the last segment of its path.</summary>
+    public IReadOnlyDictionary<string, string> ProjectNames { get; init; } = new Dictionary<string, string>();
+
     /// <summary>The folder the config was loaded from.</summary>
     public string ClientFolder { get; init; } = string.Empty;
 
@@ -202,7 +211,17 @@ public sealed partial record ClientConfig
             throw new ClientConfigException($"Client config field 'rootFolder' names a folder that does not exist: {rootFolder}");
         }
 
-        config = config with { ClientFolder = folder, RootFolder = rootFolder };
+        // Project paths ignore case, as the tracker's paths do.
+        Dictionary<string, string> projectNames = new(StringComparer.OrdinalIgnoreCase);
+        foreach ((string path, string name) in config.ProjectNames)
+        {
+            if (!projectNames.TryAdd(path, name))
+            {
+                throw new ClientConfigException($"Client config field '{ProjectNamesField}' names the project '{path}' twice.");
+            }
+        }
+
+        config = config with { ClientFolder = folder, RootFolder = rootFolder, ProjectNames = projectNames };
         config.ValidateScripts();
         config.ValidatePanels();
         config.ValidateRoleFiles(config.McpConfigs, "mcpConfigs");
@@ -222,6 +241,22 @@ public sealed partial record ClientConfig
         }
 
         return full;
+    }
+
+    /// <summary>Splits a ticket id such as <c>group/repo#3</c> at its last <c>#</c> into the project's display name and the number. An id without a project path keeps its whole text as the number.</summary>
+    public TicketProject DescribeTicket(string ticketId)
+    {
+        ArgumentNullException.ThrowIfNull(ticketId);
+        int separator = ticketId.LastIndexOf(ProjectNumberSeparator);
+        if (separator <= 0 || separator == ticketId.Length - 1)
+        {
+            return new TicketProject(null, ticketId);
+        }
+
+        string path = ticketId[..separator];
+        string name = ProjectNames.TryGetValue(path, out string? configured) ? configured : path[(path.LastIndexOf(ProjectPathSeparator) + 1)..];
+
+        return new TicketProject(name, ticketId[(separator + 1)..]);
     }
 
     private static JsonObject ParseRoot(string file)
@@ -255,6 +290,7 @@ public sealed partial record ClientConfig
         RequireTextWhenPresent(root, BoardTitleField);
         RequireTextWhenPresent(root, MergeScriptField);
         RequireTextWhenPresent(root, ReleaseScriptField);
+        ValidateProjectNames(root);
         if (root[ReleasePollField] is not null && !(root[ReleasePollField] is JsonValue poll && poll.TryGetValue(out double pollMinutes) && pollMinutes > 0))
         {
             throw new ClientConfigException($"Client config field '{ReleasePollField}' must be a number above 0.");
@@ -403,6 +439,27 @@ public sealed partial record ClientConfig
         if (root.ContainsKey(field) && !(root[field] is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text)))
         {
             throw new ClientConfigException($"Client config field '{field}' must be text that is not blank.");
+        }
+    }
+
+    private static void ValidateProjectNames(JsonObject root)
+    {
+        if (!root.ContainsKey(ProjectNamesField))
+        {
+            return;
+        }
+
+        if (root[ProjectNamesField] is not JsonObject names)
+        {
+            throw new ClientConfigException($"Client config field '{ProjectNamesField}' must be an object of project paths and names.");
+        }
+
+        foreach ((string path, JsonNode? name) in names)
+        {
+            if (!(name is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text)))
+            {
+                throw new ClientConfigException($"Client config field '{ProjectNamesField}.{path}' must be text that is not blank.");
+            }
         }
     }
 

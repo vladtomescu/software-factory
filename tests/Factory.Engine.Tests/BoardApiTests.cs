@@ -522,6 +522,37 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
+    public async Task GetState_TicketIdsWithProjects_GiveEachCardItsProjectAndNumber()
+    {
+        AddJob("tag-1", Station.Build, job => job with { TicketId = "team/web-app#3" });
+        AddJob("tag-2", Station.Build, job => job with { TicketId = "team/other-repo#8" });
+        AddJob("tag-3", Station.Build, job => job with { TicketId = "plain-9" });
+
+        JsonElement[] jobs = [.. (await GetJsonAsync("/api/state")).GetProperty("jobs").EnumerateArray()];
+
+        JsonElement named = jobs.Single(job => job.GetProperty("id").GetString() == "tag-1");
+        Assert.Equal("Web app", named.GetProperty("project").GetString());
+        Assert.Equal("3", named.GetProperty("number").GetString());
+        JsonElement fallback = jobs.Single(job => job.GetProperty("id").GetString() == "tag-2");
+        Assert.Equal("other-repo", fallback.GetProperty("project").GetString());
+        Assert.Equal("8", fallback.GetProperty("number").GetString());
+        JsonElement plain = jobs.Single(job => job.GetProperty("id").GetString() == "tag-3");
+        Assert.Equal(JsonValueKind.Null, plain.GetProperty("project").ValueKind);
+        Assert.Equal("plain-9", plain.GetProperty("number").GetString());
+    }
+
+    [Fact]
+    public async Task GetJob_TicketIdWithProject_GivesTheCardItsProjectAndNumber()
+    {
+        AddJob("tag-4", Station.You, job => job with { TicketId = "team/web-app#4" });
+
+        JsonElement card = (await GetJsonAsync("/api/jobs/tag-4")).GetProperty("job");
+
+        Assert.Equal("Web app", card.GetProperty("project").GetString());
+        Assert.Equal("4", card.GetProperty("number").GetString());
+    }
+
+    [Fact]
     public async Task GetState_ClientNamesBoardAndMergeScript_ShowsTheTitleAndOffersMerge()
     {
         JsonElement state = await GetJsonAsync("/api/state");

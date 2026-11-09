@@ -34,6 +34,7 @@
   "repoTargets": { "app": "main" },
   "displayNames": { "ticket": "ticket", "change": "change" },
   "boardTitle": "Test board",
+  "projectNames": { "team/web-app": "Web app" },
   "mergeScript": "actions/merge.ps1",
   "releaseScript": "actions/release-state.ps1",
   "panels": [

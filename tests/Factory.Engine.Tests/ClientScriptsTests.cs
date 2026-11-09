@@ -244,6 +244,71 @@ public sealed class ClientScriptsTests : IDisposable
         Assert.Null(config.MergeScript);
     }
 
+    [Fact]
+    public void Load_ProjectNames_ReadsTheMap()
+    {
+        ClientConfig config = ClientConfig.Load(_clientFolder);
+
+        Assert.Equal("Web app", config.ProjectNames["team/web-app"]);
+    }
+
+    [Fact]
+    public void Load_NoProjectNames_KeepsAnEmptyMap()
+    {
+        EditConfig(root => root.Remove("projectNames"));
+
+        ClientConfig config = ClientConfig.Load(_clientFolder);
+
+        Assert.Empty(config.ProjectNames);
+        Assert.Equal(new TicketProject("web-app", "3"), config.DescribeTicket("team/web-app#3"));
+    }
+
+    [Fact]
+    public void Load_ProjectNamesNotAnObject_NamesTheField()
+    {
+        EditConfig(root => root["projectNames"] = new JsonArray("team/web-app"));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'projectNames'", ex.Message);
+    }
+
+    [Fact]
+    public void Load_ProjectNamedTwiceInOtherCase_NamesTheProject()
+    {
+        EditConfig(root => root["projectNames"] = new JsonObject { ["team/web-app"] = "Web app", ["Team/Web-App"] = "Web app" });
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'Team/Web-App' twice", ex.Message);
+    }
+
+    [Fact]
+    public void Load_BlankProjectName_NamesTheProject()
+    {
+        EditConfig(root => root["projectNames"] = new JsonObject { ["team/web-app"] = " " });
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'projectNames.team/web-app'", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("team/web-app#3", "Web app", "3")]
+    [InlineData("Team/Web-App#3", "Web app", "3")]
+    [InlineData("team/sub/other-repo#12", "other-repo", "12")]
+    [InlineData("repo#5", "repo", "5")]
+    [InlineData("team/a#b#9", "a#b", "9")]
+    [InlineData("ticket-7", null, "ticket-7")]
+    [InlineData("#4", null, "#4")]
+    [InlineData("team/web-app#", null, "team/web-app#")]
+    public void DescribeTicket_TicketId_SplitsAtTheLastHashAndNamesTheProject(string ticketId, string? project, string number)
+    {
+        ClientConfig config = ClientConfig.Load(_clientFolder);
+
+        Assert.Equal(new TicketProject(project, number), config.DescribeTicket(ticketId));
+    }
+
     [Theory]
     [InlineData("boardTitle")]
     [InlineData("mergeScript")]

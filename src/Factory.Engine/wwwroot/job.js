@@ -713,7 +713,9 @@
     switch (job.parkedFor) {
       case 'Question': {
         const answer = textBox(job.id, 'answer', 'Your answer');
-        return [note('The job waits for your answer.'), element('div', 'job-text', job.reason ?? ''), answer.label, answer.box, sendButton('Send answer', job.id, answer, 'answer')];
+        let blockNumber = 0;
+        const question = window.boardText.formatText(job.reason ?? '', code => codeBlock(code, `${job.id}:question-copy:${blockNumber++}`));
+        return [note('The job waits for your answer.'), question, answer.label, answer.box, sendButton('Send answer', job.id, answer, 'answer')];
       }
       case 'Command': {
         const result = textBox(job.id, 'answer', 'The result of the command');

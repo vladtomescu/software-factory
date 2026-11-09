@@ -7,11 +7,13 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Factory.Engine.Board;
 
-/// <summary>A job as the board's card shows it. <see cref="WaitsOnReader"/> is true while the job needs his action: an answer, a command result, a login, a merge or his decision at You. A held job waits on nobody. <see cref="IsWrappingUp"/> is true while a merged job still owes its findings run or its cleanup. A job with <see cref="IsReleased"/> stays off the board's state, and only its own page shows it.</summary>
+/// <summary>A job as the board's card shows it. <see cref="WaitsOnReader"/> is true while the job needs his action: an answer, a command result, a login, a merge or his decision at You. A held job waits on nobody. <see cref="IsWrappingUp"/> is true while a merged job still owes its findings run or its cleanup. A job with <see cref="IsReleased"/> stays off the board's state, and only its own page shows it. <see cref="Project"/> and <see cref="Number"/> come from <see cref="ClientConfig.DescribeTicket"/>.</summary>
 public sealed record JobCard(
     string Id,
     string TicketId,
     string TicketUrl,
+    string? Project,
+    string Number,
     string Title,
     Station Station,
     ParkReason? ParkedFor,
@@ -381,11 +383,14 @@ public static class BoardApi
     private static JobCard Card(FactoryHost factory, JobRecord job)
     {
         string folder = factory.Store.GetJobFolder(job.Id);
+        TicketProject ticket = factory.Config.DescribeTicket(job.TicketId);
 
         return new JobCard(
             job.Id,
             job.TicketId,
             job.TicketUrl,
+            ticket.Project,
+            ticket.Number,
             ReadTitle(folder, job),
             job.Station,
             job.ParkedFor,
