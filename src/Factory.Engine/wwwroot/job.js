@@ -12,7 +12,7 @@
   const ROUND_FILE = /^round-(\d+)\/(.+)$/;
   const REVIEW_FILE = /^review-(.+)\.md$/;
   const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
-  const RESULT_WORD = /^[`*\s]*(READY|QUESTION|BLOCKED|passed|gaps_found|runtime-unverified|COMMAND:.*)[`*\s]*$/;
+  const RESULT_WORD = /^[`*\s]*(READY|QUESTION|BLOCKED|ENVIRONMENT|passed|gaps_found|runtime-unverified|COMMAND:.*)[`*\s]*$/;
   const CRITERION = /^\s*(\d+)[.)]\s+(.*)$/;
   const CRITERION_STATUS = /^(.*):\s*[`*]*(proven|failed|unverified)[`*.]*(?:\s*\((.*)\))?\s*$/i;
   const LIST_LINE = /^\s*[-*]\s+(.*)$/;

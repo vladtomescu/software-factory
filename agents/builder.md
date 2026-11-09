@@ -75,9 +75,16 @@ Stop and end with `BLOCKED` in any of these cases, and name the exact cause unde
 - The work grows beyond the spec's scope.
 - The spec needs a change to a protected path. Name the path and the reason.
 - The spec contradicts itself, or it needs a decision only a person can make.
-- Something in the environment fails, and you cannot fix it inside the worktree.
 
 Never hide a failure to reach `READY`.
+
+## Stop with ENVIRONMENT
+
+Stop and end with `ENVIRONMENT` when something in the environment fails, and you cannot fix it inside the worktree.
+Examples are a missing repo beside the worktree, a missing SDK, a failing package feed or a local service that is down.
+A build or test failure that your own change causes is no environment failure.
+Under `## Environment`, name what fails, the command that shows it and its exact error.
+A person fixes the setup. The engine then starts a new run.
 
 ## Stop with COMMAND
 
@@ -116,6 +123,9 @@ After a person's feedback, answer each point: what you changed, or why you chang
 ## Blocked
 Only with BLOCKED: what blocks you, exactly.
 
+## Environment
+Only with ENVIRONMENT: what fails in the setup, exactly.
+
 ## Command
 Only with COMMAND: why you need the result.
 
@@ -128,6 +138,7 @@ The last line of `build.md` is exactly one of these, with nothing else on that l
 
 - `READY`: the work is done, and your own build and tests passed.
 - `BLOCKED`: the work stops for a reason listed above.
+- `ENVIRONMENT`: the setup fails outside the worktree.
 - `COMMAND: <exact command>`: the work needs a live result. The command stays on this one line.
 
 Your reply is one line with that same text, and nothing else.

@@ -92,6 +92,7 @@ public class AgentOutcomeTests
     [Theory]
     [InlineData("READY", BuildResult.Ready)]
     [InlineData("BLOCKED", BuildResult.Blocked)]
+    [InlineData("ENVIRONMENT", BuildResult.Environment)]
     [InlineData("nothing useful", BuildResult.Missing)]
     [InlineData("", BuildResult.Missing)]
     public void ParseBuild_LastLine_GivesTheResult(string last, BuildResult expected)

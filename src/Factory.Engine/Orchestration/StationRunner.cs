@@ -285,6 +285,7 @@ public sealed class StationRunner
         {
             BuildResult.Ready => Move(job, new JobMove.BuildReady()),
             BuildResult.Blocked => ParkWithQuestion(job, ParkReason.Question, role, ReadSection(output, "Blocked", $"The builder is blocked. See {BuildFileName}.")),
+            BuildResult.Environment => Move(job, new JobMove.Park(ParkReason.Environment, ReadSection(output, "Environment", $"The builder found a setup failure. See {BuildFileName}."))),
             BuildResult.Command => ParkForCommand(job, role, outcome.Command!, ReadSection(output, "Command", "The builder gave no reason.")),
             _ => await FailRoundAsync(job, $"The {role} wrote no result word in {BuildFileName}.", cancellationToken),
         };

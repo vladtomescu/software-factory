@@ -19,6 +19,7 @@ public enum BuildResult
     Missing,
     Ready,
     Blocked,
+    Environment,
     Command,
 }
 
@@ -96,6 +97,7 @@ public static partial class AgentOutcome
         {
             "READY" => BuildResult.Ready,
             "BLOCKED" => BuildResult.Blocked,
+            "ENVIRONMENT" => BuildResult.Environment,
             _ => BuildResult.Missing,
         };
 

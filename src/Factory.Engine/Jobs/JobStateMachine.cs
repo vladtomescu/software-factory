@@ -205,6 +205,6 @@ public sealed class JobStateMachine
             or (ParkReason.Question, Station.Spec or Station.Build)
             or (ParkReason.Command, Station.Build)
             or (ParkReason.UsageLimit, Station.Spec or Station.Build or Station.Verify or Station.Review)
-            or (ParkReason.Environment, Station.Queue or Station.Spec or Station.Verify or Station.Deliver);
+            or (ParkReason.Environment, Station.Queue or Station.Spec or Station.Build or Station.Verify or Station.Deliver);
     }
 }

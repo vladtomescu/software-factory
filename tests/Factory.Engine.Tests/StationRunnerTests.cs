@@ -865,6 +865,27 @@ public sealed class StationRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task RunAsync_Environment_PausesWithNoQuestionThenTryAgainContinues()
+    {
+        _runner.Next(Builder, Writes("build.md", "# Build\n\n## Environment\nThe repo beside the worktree is missing.\n\n## Command\n\nENVIRONMENT\n"));
+        StationRunner station = NewStation();
+
+        JobRecord parked = await Drive(station);
+
+        Assert.Equal(Station.Build, parked.Station);
+        Assert.Equal(ParkReason.Environment, parked.ParkedFor);
+        Assert.Equal(1, parked.Round);
+        Assert.Equal("The repo beside the worktree is missing.", parked.Reason);
+        Assert.False(File.Exists(Path.Combine(JobFolder, StationRunner.QuestionsFileName)));
+
+        station.TryAgain(JobId);
+        JobRecord job = await Drive(station);
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal(1, job.Round);
+    }
+
+    [Fact]
     public async Task RunAsync_Command_ParksWithTheExactCommandAndHisResultResumesIt()
     {
         const string command = "ssh host.test uptime -p";

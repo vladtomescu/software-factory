@@ -43,6 +43,7 @@ public class JobStateMachineTests
         ["Build/Question"] = BuiltJob with { Station = Station.Build, ParkedFor = ParkReason.Question },
         ["Build/Command"] = BuiltJob with { Station = Station.Build, ParkedFor = ParkReason.Command },
         ["Build/UsageLimit"] = BuiltJob with { Station = Station.Build, ParkedFor = ParkReason.UsageLimit },
+        ["Build/Environment"] = BuiltJob with { Station = Station.Build, ParkedFor = ParkReason.Environment },
         ["Verify/UsageLimit"] = BuiltJob with { Station = Station.Verify, ParkedFor = ParkReason.UsageLimit },
         ["Verify/Environment"] = BuiltJob with { Station = Station.Verify, ParkedFor = ParkReason.Environment },
         ["Review/UsageLimit"] = BuiltJob with { Station = Station.Review, ParkedFor = ParkReason.UsageLimit },
@@ -112,6 +113,7 @@ public class JobStateMachineTests
         [("Build", "Park:Question")] = (Station.Build, ParkReason.Question, false),
         [("Build", "Park:Command")] = (Station.Build, ParkReason.Command, false),
         [("Build", "Park:UsageLimit")] = (Station.Build, ParkReason.UsageLimit, false),
+        [("Build", "Park:Environment")] = (Station.Build, ParkReason.Environment, false),
 
         [("Verify", "VerifyPassed")] = (Station.Review, null, false),
         [("Verify", "FailRound")] = (Station.Build, null, false),
@@ -173,6 +175,7 @@ public class JobStateMachineTests
         [("BuildOpenChange", "Park:Question")] = (Station.Build, ParkReason.Question, false),
         [("BuildOpenChange", "Park:Command")] = (Station.Build, ParkReason.Command, false),
         [("BuildOpenChange", "Park:UsageLimit")] = (Station.Build, ParkReason.UsageLimit, false),
+        [("BuildOpenChange", "Park:Environment")] = (Station.Build, ParkReason.Environment, false),
         [("BuildOpenChange", "ChangeMerged")] = (Station.Merged, null, false),
         [("BuildOpenChange", "ChangeClosed")] = (Station.You, null, false),
 
@@ -211,6 +214,7 @@ public class JobStateMachineTests
         [("Build/Question", "Answer")] = (Station.Build, null, false),
         [("Build/Command", "Answer")] = (Station.Build, null, false),
         [("Build/UsageLimit", "TryAgain")] = (Station.Build, null, false),
+        [("Build/Environment", "TryAgain")] = (Station.Build, null, false),
         [("Verify/UsageLimit", "TryAgain")] = (Station.Verify, null, false),
         [("Verify/Environment", "TryAgain")] = (Station.Verify, null, false),
         [("Review/UsageLimit", "TryAgain")] = (Station.Review, null, false),
