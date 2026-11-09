@@ -64,7 +64,7 @@ public sealed class FactoryHost : BackgroundService
         Queue = new QueueService(scripts.TicketsAsync, Store, machine, config.Concurrency, _timings.TicketPoll);
         Stations = new StationRunner(config, Store, machine, runner, scripts.PrepareAsync, scripts.ChecksAsync, commonAgentsFolder);
         Actions = new JobActionService(config, Store, scripts.RunJobActionAsync, _timings.ChangePoll, _work.ContainsKey);
-        Delivery = new DeliveryService(Store, machine, Stations, scripts.DeliverAsync, scripts.ChangeStateAsync, scripts.CleanupAsync, Queue.PollAsync, Actions.StopIfJobMovedOnAsync);
+        Delivery = new DeliveryService(Store, machine, Stations, scripts.DeliverAsync, scripts.ChangeStateAsync, scripts.CleanupAsync, Queue.PollAsync, Actions.StopIfJobMovedOnAsync, Actions.IsStarting, Actions.StopForJobAsync);
         Releases = new ReleaseService(Store, machine, config.ReleaseScript is null ? null : scripts.ReleaseStateAsync, TimeSpan.FromMinutes(config.ReleasePollMinutes));
     }
 

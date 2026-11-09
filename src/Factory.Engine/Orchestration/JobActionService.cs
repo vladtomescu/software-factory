@@ -171,6 +171,40 @@ public sealed class JobActionService
         }
     }
 
+    /// <summary>Tells whether an action of the job still runs its start script. Merge and Approve wait until it ends.</summary>
+    public bool IsStarting(string jobId)
+    {
+        return _config.JobActions.Any(action => ReadMarker(jobId, action) is { IsStarting: true });
+    }
+
+    /// <summary>Stops every running action of a job, wherever the job stands, before Merge or Approve goes ahead.</summary>
+    /// <exception cref="JobActionRefusedException">An action still starts, or a stop script failed. Its marker stays, and nothing goes ahead.</exception>
+    public async Task StopForJobAsync(string jobId, CancellationToken cancellationToken = default)
+    {
+        if (IsStarting(jobId))
+        {
+            throw new JobActionRefusedException($"Testing of job {jobId} is still starting. Wait until it has started, then try again.");
+        }
+
+        SemaphoreSlim gate = GateOf(jobId);
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            foreach (JobActionConfig action in _config.JobActions.Where(action => File.Exists(MarkerPath(jobId, action))))
+            {
+                ScriptResult result = await RunStopAsync(jobId, action, cancellationToken);
+                if (result.Outcome != ScriptOutcome.Success)
+                {
+                    throw new JobActionRefusedException($"The stop script of '{action.Label}' failed with exit code {result.ExitCode}: {result.Stderr.Trim()} Press Stop, then try again.");
+                }
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
     /// <summary>Runs the stop script for every job with a marker, wherever the job stands, at the same time, for an engine that stops gracefully. A stop that fails or passes the token's bound keeps its marker.</summary>
     /// <returns>One text per stop that did not succeed. A person's Stop clears those markers later.</returns>
     public async Task<IReadOnlyList<string>> StopAllAsync(CancellationToken cancellationToken)

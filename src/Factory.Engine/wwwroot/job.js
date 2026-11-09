@@ -633,10 +633,19 @@
       return block;
     }
     row.append(
-      element('p', 'run-state', action.isStarting ? `${action.label}: starting` : `${action.label}: running`),
+      element('p', action.isStarting ? 'run-state starting' : 'run-state running', action.isStarting ? `${action.label}: starting` : `${action.label}: running`),
       button('Stop', `${jobId}:action:${action.name}:stop`, 'button job-button-quiet', node => act(node, () => runAction(jobId, action, true))));
     block.append(...checkOutput(jobId, action));
     return block;
+  }
+
+  /** Merge, Approve and Feedback wait while a job action starts, because its start script still works in the worktree. */
+  function isTestingStarting(actions) {
+    return actions.some(action => action.isStarting);
+  }
+
+  function startingNote() {
+    return note('Wait until testing has started.');
   }
 
   function changeLink(job) {
@@ -647,7 +656,7 @@
   // What waits on the reader
 
   /** At Deliver the same part reads "Send back", because the change already went out and stays open. */
-  function feedbackPart(job, label = 'Feedback', sendLabel = 'Send feedback', explanation = 'Feedback returns the job to Build with a fresh round budget.') {
+  function feedbackPart(job, { label = 'Feedback', sendLabel = 'Send feedback', explanation = 'Feedback returns the job to Build with a fresh round budget.', isStarting = false } = {}) {
     const feedback = textBox(job.id, 'feedback', label);
     feedback.box.placeholder = 'Paste a PNG or JPEG image here to send it along. The text is then optional.';
     feedback.box.addEventListener('paste', event => addPastedImages(feedback.key, event).catch(error => {
@@ -657,16 +666,18 @@
     const frame = element('div', 'feedback');
     frame.append(feedback.box, imagePreviews(feedback.key));
     const sendRow = element('div', 'send-row');
-    sendRow.append(sendButton(sendLabel, job.id, feedback, 'feedback'), element('p', '', explanation));
+    const send = sendButton(sendLabel, job.id, feedback, 'feedback');
+    send.disabled = isStarting;
+    sendRow.append(send, element('p', '', explanation));
     const block = element('section', 'panel-part');
     block.append(feedback.label, frame, sendRow);
     return block;
   }
 
   /** Approve, Hold and Reject stay in reach while the panel scrolls. */
-  function decideBlock(job, delivery) {
+  function decideBlock(job, delivery, isStarting) {
     const approve = button('Approve', `${job.id}:approve`, 'button approve', node => act(node, () => post(jobPath(job.id, '/approve'))));
-    approve.disabled = !delivery;
+    approve.disabled = !delivery || isStarting;
     const hold = button('Hold', `${job.id}:hold`, 'button hold', node => act(node, () => post(jobPath(job.id, '/hold'))));
     const reject = button('Reject', `${job.id}:reject`, 'button reject', node => {
       if (window.confirm('Reject this job? This removes its worktree and ends the job.')) {
@@ -699,7 +710,9 @@
     if (job.changeUrl) nodes.push(changeLink(job));
     nodes.push(...detail.actions.map(action => jobActionBlock(job.id, action)));
     if (job.isOnHold) return [...nodes, resumeBlock(job)];
-    nodes.push(feedbackPart(job), decideBlock(job, delivery));
+    const isStarting = isTestingStarting(detail.actions);
+    if (isStarting) nodes.push(startingNote());
+    nodes.push(feedbackPart(job, { isStarting }), decideBlock(job, delivery, isStarting));
     return nodes;
   }
 
@@ -729,17 +742,17 @@
     }
   }
 
-  function nextStepNodes(job) {
+  function nextStepNodes(job, isStarting) {
     const { notes, command } = splitNextStep(job.changeNextStep, job.changeUrl);
     const nodes = [element('p', 'sub', 'Next step')];
     if (notes.length > 0) nodes.push(element('p', 'step-note', notes.join('\n')));
-    if (command && waitsForMerge(job) && window.board.state.canMerge) nodes.push(...mergeNodes(job));
+    if (command && waitsForMerge(job) && window.board.state.canMerge) nodes.push(...mergeNodes(job, isStarting));
     if (command) nodes.push(codeBlock(command, `${job.id}:copy`));
     return nodes;
   }
 
   /** His Merge click runs the command below through the client's merge script. A refusal shows in the box, and a merge waits for the engine's next check of the change. */
-  function mergeNodes(job) {
+  function mergeNodes(job, isStarting) {
     const { change } = names();
     const merge = button('Merge', `${job.id}:merge`, 'button approve', node => {
       if (window.confirm(`Merge this ${change} now? The engine runs the command below, for this one ${change}.`)) {
@@ -749,7 +762,7 @@
         });
       }
     });
-    merge.disabled = mergedJobs.has(job.id);
+    merge.disabled = mergedJobs.has(job.id) || isStarting;
     const row = element('div', 'decide-row');
     row.append(merge);
     const text = mergedJobs.has(job.id)
@@ -762,9 +775,10 @@
   function decisionAtDeliver(detail) {
     const job = detail.job;
     const nodes = [];
+    const isStarting = isTestingStarting(detail.actions);
     if (job.isDeliveryPending) nodes.push(note('The engine delivers this job now.'));
     if (job.changeUrl) nodes.push(changeLink(job));
-    if (job.changeNextStep) nodes.push(...nextStepNodes(job));
+    if (job.changeNextStep) nodes.push(...nextStepNodes(job, isStarting));
     if (job.targetMoved) {
       nodes.push(element('p', 'job-alert', 'The target branch moved.'));
       if (!job.isDeliveryPending) {
@@ -772,8 +786,9 @@
       }
     }
     nodes.push(...detail.actions.map(action => jobActionBlock(job.id, action)));
+    if (isStarting) nodes.push(startingNote());
     if (!job.isDeliveryPending) {
-      nodes.push(feedbackPart(job, 'Send back', 'Send back', `Send back returns the job to Build with a fresh round budget. The ${names().change} stays open, and your next Approve updates it.`));
+      nodes.push(feedbackPart(job, { label: 'Send back', sendLabel: 'Send back', explanation: `Send back returns the job to Build with a fresh round budget. The ${names().change} stays open, and your next Approve updates it.`, isStarting }));
     }
     return nodes;
   }
@@ -1324,6 +1339,17 @@
       .open-button { border-color: var(--accent-line); color: var(--accent); }
       .change-link { display: flex; width: fit-content; }
       .run-state { flex: 1 1 auto; font-weight: 600; font-size: 15px; }
+      /* A starting check pulses gently, and a running one is green with a small dot. */
+      .run-state.starting { animation: run-starting 2s ease-in-out infinite; }
+      @keyframes run-starting { 50% { opacity: .45; } }
+      .run-state.running { color: var(--proof); }
+      .run-state.running::before {
+        content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px;
+        border-radius: 50%; background: var(--proof); vertical-align: 1px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .run-state.starting { animation: none; }
+      }
       .job-button-quiet { min-height: 34px; padding: 0 12px; border-color: var(--line); font-size: 14px; }
 
       .sign-in {

@@ -444,6 +444,66 @@ public sealed class JobActionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task StopForJobAsync_StartStillRunning_IsRefusedAndKeepsTheStart()
+    {
+        AddJob(Station.Deliver, job => job with { ChangeUrl = "https://host.test/change/1", ChangeNextStep = "Merge it" });
+        _holdStart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<ScriptResult> start = _service.StartAsync(JobId, Sandbox);
+        Assert.True(_service.IsStarting(JobId));
+
+        await Assert.ThrowsAsync<JobActionRefusedException>(() => _service.StopForJobAsync(JobId).WaitAsync(Bound));
+
+        _holdStart.SetResult();
+        await start.WaitAsync(Bound);
+        Assert.False(_service.IsStarting(JobId));
+        Assert.Equal(["start"], _calls);
+        Assert.True(MarkerExists());
+    }
+
+    [Fact]
+    public async Task StopForJobAsync_RunsAtDeliver_StopsAndClearsTheMarker()
+    {
+        AddJob(Station.Deliver, job => job with { ChangeUrl = "https://host.test/change/1", ChangeNextStep = "Merge it" });
+        await _service.StartAsync(JobId, Sandbox).WaitAsync(Bound);
+
+        await _service.StopForJobAsync(JobId).WaitAsync(Bound);
+
+        Assert.Equal(["start", "stop"], _calls);
+        Assert.False(MarkerExists());
+    }
+
+    [Fact]
+    public async Task StopForJobAsync_ScriptFails_IsRefusedAndKeepsTheMarker()
+    {
+        AddJob(Station.Deliver, job => job with { ChangeUrl = "https://host.test/change/1", ChangeNextStep = "Merge it" });
+        await _service.StartAsync(JobId, Sandbox).WaitAsync(Bound);
+        _results.Enqueue(Script(2, stderr: "stuck"));
+
+        JobActionRefusedException refused = await Assert.ThrowsAsync<JobActionRefusedException>(() => _service.StopForJobAsync(JobId).WaitAsync(Bound));
+
+        Assert.Contains("stuck", refused.Message);
+        Assert.True(MarkerExists());
+    }
+
+    [Fact]
+    public async Task Host_Merge_StopsTheActionBeforeTheMergeScript()
+    {
+        (FactoryHost host, ClientConfig config, _, string jobFolder) = NewHost(TimeSpan.FromHours(1), job => job with { Station = Station.Deliver, ChangeUrl = "https://host.test/change/1", ChangeNextStep = "Merge it" });
+        using FactoryHost ownedHost = host;
+        await host.Actions.StartAsync(JobId, config.JobActions.Single()).WaitAsync(Bound);
+        bool stoppedBeforeMerge = false;
+
+        await host.Delivery.MergeAsync(JobId, (_, _) =>
+        {
+            stoppedBeforeMerge = File.Exists(Path.Combine(jobFolder, StoppedFile)) && !File.Exists(Path.Combine(jobFolder, MarkerFile));
+
+            return Task.FromResult(Script(0));
+        }).WaitAsync(Bound);
+
+        Assert.True(stoppedBeforeMerge);
+    }
+
+    [Fact]
     public async Task StopIfJobMovedOnAsync_NothingRuns_RunsNoScript()
     {
         AddJob(Station.Build);

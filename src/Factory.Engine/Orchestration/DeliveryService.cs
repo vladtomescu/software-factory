@@ -52,6 +52,8 @@ public sealed class DeliveryService
     private readonly Func<string, CancellationToken, Task<ScriptResult>> _cleanup;
     private readonly Func<CancellationToken, Task<bool>> _releaseBlockedJobs;
     private readonly Func<string, CancellationToken, Task> _stopJobActions;
+    private readonly Func<string, bool> _isJobActionStarting;
+    private readonly Func<string, CancellationToken, Task> _stopJobActionsBeforeMerge;
     private readonly Lock _moveLock = new();
     private readonly SemaphoreSlim _pollGate = new(1, 1);
     private readonly ConcurrentDictionary<string, byte> _busyJobs = new();
@@ -66,6 +68,8 @@ public sealed class DeliveryService
     /// <param name="cleanup">Calls the client's cleanup script. Pass <c>ClientScripts.CleanupAsync</c>.</param>
     /// <param name="releaseBlockedJobs">Asks the tickets again, so a job that waited on the merged ticket starts now. Pass <c>QueueService.PollAsync</c>.</param>
     /// <param name="stopJobActions">Stops the client job actions of a job that moved on. Pass <c>JobActionService.StopIfJobMovedOnAsync</c>.</param>
+    /// <param name="isJobActionStarting">Tells whether a job action still starts, so Merge and Approve wait. Pass <c>JobActionService.IsStarting</c>.</param>
+    /// <param name="stopJobActionsBeforeMerge">Stops every job action of a job that stays at Deliver, and refuses while one starts. Pass <c>JobActionService.StopForJobAsync</c>.</param>
     public DeliveryService(
         JobStore store,
         JobStateMachine machine,
@@ -74,7 +78,9 @@ public sealed class DeliveryService
         Func<string, CancellationToken, Task<ScriptResult>> changeState,
         Func<string, CancellationToken, Task<ScriptResult>> cleanup,
         Func<CancellationToken, Task<bool>> releaseBlockedJobs,
-        Func<string, CancellationToken, Task> stopJobActions)
+        Func<string, CancellationToken, Task> stopJobActions,
+        Func<string, bool> isJobActionStarting,
+        Func<string, CancellationToken, Task> stopJobActionsBeforeMerge)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(machine);
@@ -84,6 +90,8 @@ public sealed class DeliveryService
         ArgumentNullException.ThrowIfNull(cleanup);
         ArgumentNullException.ThrowIfNull(releaseBlockedJobs);
         ArgumentNullException.ThrowIfNull(stopJobActions);
+        ArgumentNullException.ThrowIfNull(isJobActionStarting);
+        ArgumentNullException.ThrowIfNull(stopJobActionsBeforeMerge);
         _store = store;
         _machine = machine;
         _station = station;
@@ -92,6 +100,8 @@ public sealed class DeliveryService
         _cleanup = cleanup;
         _releaseBlockedJobs = releaseBlockedJobs;
         _stopJobActions = stopJobActions;
+        _isJobActionStarting = isJobActionStarting;
+        _stopJobActionsBeforeMerge = stopJobActionsBeforeMerge;
     }
 
     /// <summary>What the last poll could not do per job: a change state it could not read, a findings run that waits for a usage limit, a cleanup that failed. The engine keeps trying, and the board shows the text on the job's card.</summary>
@@ -103,13 +113,18 @@ public sealed class DeliveryService
         return _targetMoved.TryGetValue(jobId, out bool moved) && moved;
     }
 
-    /// <summary>Takes his Approve: the job moves to Deliver. Its one commit, push and change follow in <see cref="DeliverAsync"/>.</summary>
+    /// <summary>Takes his Approve: the job moves to Deliver. Its one commit, push and change follow in <see cref="DeliverAsync"/>. The move stops a running job action before the delivery touches the worktree.</summary>
     /// <exception cref="IllegalJobMoveException">The job does not wait at You.</exception>
-    /// <exception cref="JobActionRefusedException">The job has no usable delivery text, so You could not show what would go out. Feedback or Reject stay open.</exception>
+    /// <exception cref="JobActionRefusedException">The job has no usable delivery text, so You could not show what would go out, or a job action still starts. Feedback or Reject stay open.</exception>
     public JobRecord Approve(string jobId)
     {
         lock (_moveLock)
         {
+            if (_isJobActionStarting(jobId))
+            {
+                throw new JobActionRefusedException($"Testing of job {jobId} is still starting. Wait until it has started, then Approve again.");
+            }
+
             JobRecord moved = _machine.Apply(LoadJob(jobId), new JobMove.Approve());
             string deliveryFile = Path.Combine(_store.GetJobFolder(jobId), StationRunner.DeliveryFileName);
             if (!File.Exists(deliveryFile) || !StationRunner.HasDeliveryFields(deliveryFile))
@@ -246,7 +261,7 @@ public sealed class DeliveryService
         return job is { Station: Station.Deliver, ParkedFor: null, IsRejected: false, IsDeliveryPending: false, ChangeUrl: not null, ChangeNextStep: not null };
     }
 
-    /// <summary>Takes his Merge click: the client's merge script runs the merge command of the job's open change. The job stays where it stands, and the next poll of the change state moves it.</summary>
+    /// <summary>Takes his Merge click: the job's running actions stop, then the client's merge script runs the merge command of the job's open change. The job stays where it stands, and the next poll of the change state moves it.</summary>
     /// <param name="jobId">The job.</param>
     /// <param name="merge">Calls the client's merge script. Pass <c>ClientScripts.MergeAsync</c>.</param>
     /// <param name="cancellationToken">Ends the script.</param>
@@ -266,6 +281,8 @@ public sealed class DeliveryService
             {
                 throw new JobActionRefusedException($"Job {jobId} does not wait for a merge, so Merge does nothing.");
             }
+
+            await _stopJobActionsBeforeMerge(jobId, cancellationToken);
 
             ScriptResult result = await merge(_store.GetJobFolder(jobId), cancellationToken);
             if (result.Outcome != ScriptOutcome.Success)

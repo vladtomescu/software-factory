@@ -46,7 +46,9 @@ public sealed class DeliveryServiceTests : IDisposable
     private readonly Queue<ScriptResult> _stateResults = new();
     private readonly Queue<ScriptResult> _cleanupResults = new();
     private readonly List<int> _cleanupsSeenByActionStops = [];
+    private readonly List<string> _stopsBeforeMerge = [];
     private readonly DeliveryService _service;
+    private bool _jobActionStarting;
 
     public DeliveryServiceTests()
     {
@@ -163,7 +165,7 @@ public sealed class DeliveryServiceTests : IDisposable
 
     private DeliveryService NewService()
     {
-        return new DeliveryService(_store, _machine, NewStation(), FakeDeliver, FakeChangeState, FakeCleanup, FakeRelease, FakeStopJobActions);
+        return new DeliveryService(_store, _machine, NewStation(), FakeDeliver, FakeChangeState, FakeCleanup, FakeRelease, FakeStopJobActions, IsJobActionStarting, FakeStopJobActionsBeforeMerge);
     }
 
     private StationRunner NewStation()
@@ -232,6 +234,23 @@ public sealed class DeliveryServiceTests : IDisposable
     private Task FakeStopJobActions(string jobId, CancellationToken cancellationToken)
     {
         _cleanupsSeenByActionStops.Add(_events.Count(entry => entry == CleanupEvent));
+
+        return Task.CompletedTask;
+    }
+
+    private bool IsJobActionStarting(string jobId)
+    {
+        return _jobActionStarting;
+    }
+
+    private Task FakeStopJobActionsBeforeMerge(string jobId, CancellationToken cancellationToken)
+    {
+        if (_jobActionStarting)
+        {
+            throw new JobActionRefusedException("Testing is still starting.");
+        }
+
+        _stopsBeforeMerge.Add(jobId);
 
         return Task.CompletedTask;
     }
@@ -528,7 +547,7 @@ public sealed class DeliveryServiceTests : IDisposable
             token.ThrowIfCancellationRequested();
 
             return Task.FromResult(Script(0));
-        }, FakeChangeState, FakeCleanup, FakeRelease, FakeStopJobActions);
+        }, FakeChangeState, FakeCleanup, FakeRelease, FakeStopJobActions, IsJobActionStarting, FakeStopJobActionsBeforeMerge);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelling.DeliverAsync(JobId, cancelled.Token).WaitAsync(Bound));
 
@@ -1116,6 +1135,52 @@ public sealed class DeliveryServiceTests : IDisposable
     }
 
     [Fact]
+    public void Approve_JobActionStarting_IsRefusedAndStaysAtYou()
+    {
+        AtYou();
+        _jobActionStarting = true;
+
+        Assert.Throws<JobActionRefusedException>(() => _service.Approve(JobId));
+
+        Assert.Equal(Station.You, Saved.Station);
+    }
+
+    [Fact]
+    public async Task MergeAsync_WaitsForMerge_StopsTheJobActionsBeforeTheScript()
+    {
+        WithOpenChange();
+        int stopsSeenByMerge = -1;
+
+        await _service.MergeAsync(JobId, (_, _) =>
+        {
+            stopsSeenByMerge = _stopsBeforeMerge.Count;
+
+            return Task.FromResult(Script(0));
+        }).WaitAsync(Bound);
+
+        Assert.Equal([JobId], _stopsBeforeMerge);
+        Assert.Equal(1, stopsSeenByMerge);
+    }
+
+    [Fact]
+    public async Task MergeAsync_JobActionStarting_IsRefusedAndRunsNoScript()
+    {
+        WithOpenChange();
+        _jobActionStarting = true;
+        int calls = 0;
+
+        await Assert.ThrowsAsync<JobActionRefusedException>(() => _service.MergeAsync(JobId, (_, _) =>
+        {
+            calls++;
+
+            return Task.FromResult(Script(0));
+        }).WaitAsync(Bound));
+
+        Assert.Equal(0, calls);
+        Assert.Equal(ChangeUrl, Saved.ChangeUrl);
+    }
+
+    [Fact]
     public async Task MergeAsync_DeliveryPendingOrNoChange_IsRefusedAndRunsNothing()
     {
         int calls = 0;
@@ -1484,7 +1549,7 @@ public sealed class DeliveryServiceTests : IDisposable
             blockerDone = true;
 
             return Task.FromResult(Script(0));
-        }, queue.PollAsync, FakeStopJobActions);
+        }, queue.PollAsync, FakeStopJobActions, IsJobActionStarting, FakeStopJobActionsBeforeMerge);
 
         await PollAndWrapUp(service);
 
@@ -1503,7 +1568,7 @@ public sealed class DeliveryServiceTests : IDisposable
         JobStore store = new(Path.Combine(client, "jobs"));
         StationRunner station = new(config, store, _machine, _runner, scripts.PrepareAsync, scripts.ChecksAsync, _commonAgents);
         QueueService queue = new(scripts.TicketsAsync, store, _machine, config.Concurrency);
-        DeliveryService service = new(store, _machine, station, scripts.DeliverAsync, scripts.ChangeStateAsync, scripts.CleanupAsync, queue.PollAsync, FakeStopJobActions);
+        DeliveryService service = new(store, _machine, station, scripts.DeliverAsync, scripts.ChangeStateAsync, scripts.CleanupAsync, queue.PollAsync, FakeStopJobActions, IsJobActionStarting, FakeStopJobActionsBeforeMerge);
 
         await queue.PollAsync().WaitAsync(Bound);
         await queue.StartAsync(queue.PendingManual.Single(ticket => ticket.Id == "2").Url).WaitAsync(Bound);
