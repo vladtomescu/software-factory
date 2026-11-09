@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Factory.Engine.Board;
 
-/// <summary>A job as the board's card shows it. <see cref="IsWrappingUp"/> is true while a merged job still owes its findings run or its cleanup. A job with <see cref="IsReleased"/> stays off the board's state, and only its own page shows it.</summary>
+/// <summary>A job as the board's card shows it. <see cref="WaitsOnReader"/> is true while the job needs his action: an answer, a command result, a login, a merge or his decision at You. A held job waits on nobody. <see cref="IsWrappingUp"/> is true while a merged job still owes its findings run or its cleanup. A job with <see cref="IsReleased"/> stays off the board's state, and only its own page shows it.</summary>
 public sealed record JobCard(
     string Id,
     string TicketId,
@@ -29,7 +29,9 @@ public sealed record JobCard(
     int RunCount,
     bool IsWrappingUp,
     bool IsReleased,
-    bool IsRunNext);
+    bool IsRunNext,
+    bool IsOnHold,
+    bool WaitsOnReader);
 
 /// <summary>A manual ticket that waits for Start.</summary>
 public sealed record PendingTicket(string Id, string Url, string Title);
@@ -79,6 +81,16 @@ public static class BoardApi
     private static readonly string[] EvidenceFolderPrefixes = ["round-", "feedback-", "retry-"];
     private const int MaxEvidenceDepth = 4;
 
+    /// <summary>The image files the job page shows as images. Every other file goes out as text.</summary>
+    private static readonly Dictionary<string, string> ImageContentTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [".png"] = "image/png",
+        [".jpg"] = "image/jpeg",
+        [".jpeg"] = "image/jpeg",
+        [".gif"] = "image/gif",
+        [".webp"] = "image/webp",
+    };
+
     /// <summary>Lets the most images the engine accepts reach its own checks, which answer with a clear message. Base64 text is four thirds the size of its content, and the rest is room for the text.</summary>
     private const long MaxFeedbackBodyBytes = (long)DeliveryService.MaxFeedbackImages * DeliveryService.MaxFeedbackImageBytes * 4 / 3 + 1024 * 1024;
 
@@ -114,6 +126,8 @@ public static class BoardApi
             ? Results.BadRequest(new ErrorBody("An answer needs text."))
             : Act(factory, id, job => factory.Stations.Answer(job.Id, body.Text)));
         api.MapPost("/jobs/{id}/run-next", (string id, FactoryHost factory) => Act(factory, id, job => factory.Queue.RunNext(job.Id)));
+        api.MapPost("/jobs/{id}/hold", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.Hold(job.Id)));
+        api.MapPost("/jobs/{id}/resume", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.Resume(job.Id)));
         api.MapPost("/jobs/{id}/resync", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.Resync(job.Id)));
         api.MapPost("/jobs/{id}/reject", (string id, FactoryHost factory, IHostApplicationLifetime lifetime) =>
             ActAsync(factory, id, job => factory.Delivery.RejectAsync(job.Id, lifetime.ApplicationStopping)));
@@ -177,6 +191,14 @@ public static class BoardApi
         }
 
         using FileStream stream = JobStore.OpenForRead(path);
+        if (ImageContentTypes.TryGetValue(Path.GetExtension(path), out string? imageType))
+        {
+            using MemoryStream bytes = new();
+            stream.CopyTo(bytes);
+
+            return Results.File(bytes.ToArray(), imageType);
+        }
+
         using StreamReader reader = new(stream);
 
         return Results.Text(reader.ReadToEnd(), "text/plain; charset=utf-8");
@@ -381,7 +403,23 @@ public static class BoardApi
             CountRuns(folder),
             job.Station == Station.Merged && !File.Exists(Path.Combine(folder, DeliveryService.CleanupFileName)),
             job.IsReleased,
-            job.RunNextAt is not null);
+            job.RunNextAt is not null,
+            job.IsOnHold,
+            WaitsOnReader(job));
+    }
+
+    /// <summary>Tells whether the job needs his action now. The board counts these jobs in the page title.</summary>
+    internal static bool WaitsOnReader(JobRecord job)
+    {
+        if (job.IsRejected || job.IsOnHold)
+        {
+            return false;
+        }
+
+        return job.ParkedFor is ParkReason.Question or ParkReason.Command
+            || job.IsLoginFailure
+            || DeliveryService.WaitsForMerge(job)
+            || job is { ParkedFor: null, Station: Station.You };
     }
 
     /// <summary>The first quoted line of <c>ticket.md</c> reads <c>&lt;id&gt;: &lt;title&gt;</c>. The id alone stands in when the file is missing.</summary>

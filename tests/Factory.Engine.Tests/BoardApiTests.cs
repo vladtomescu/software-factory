@@ -345,6 +345,73 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
+    public async Task HoldThenResume_JobAtYou_RefusesDecisionsUntilResume()
+    {
+        AddJob("hold-1", Station.You);
+
+        HttpResponseMessage held = await _client.PostAsync("/api/jobs/hold-1/hold", null);
+        HttpResponseMessage approve = await _client.PostAsync("/api/jobs/hold-1/approve", null);
+        HttpResponseMessage feedback = await PostJsonAsync("/api/jobs/hold-1/feedback", new { text = "change it" });
+        HttpResponseMessage resumed = await _client.PostAsync("/api/jobs/hold-1/resume", null);
+
+        Assert.Equal(HttpStatusCode.OK, held.StatusCode);
+        Assert.True((await ReadJsonAsync(held)).GetProperty("isOnHold").GetBoolean());
+        Assert.Equal(HttpStatusCode.Conflict, approve.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, feedback.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+        Assert.False((await ReadJsonAsync(resumed)).GetProperty("isOnHold").GetBoolean());
+        Assert.Equal(Station.You, _factory.Host.Store.Load("hold-1")!.Station);
+    }
+
+    [Fact]
+    public async Task HoldAndResume_WrongStateOrUnknownJob_AreRefused()
+    {
+        AddJob("hold-2", Station.Build);
+        AddJob("hold-3", Station.You);
+
+        HttpResponseMessage holdAtBuild = await _client.PostAsync("/api/jobs/hold-2/hold", null);
+        HttpResponseMessage resumeNotHeld = await _client.PostAsync("/api/jobs/hold-3/resume", null);
+
+        Assert.Equal(HttpStatusCode.Conflict, holdAtBuild.StatusCode);
+        Assert.Contains("Hold", (await ReadJsonAsync(holdAtBuild)).GetProperty("error").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, resumeNotHeld.StatusCode);
+        Assert.False(_factory.Host.Store.Load("hold-2")!.IsOnHold);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/api/jobs/nope/hold", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/api/jobs/nope/resume", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task GetState_HeldAndParkedJobs_CountOnlyWhatNeedsTheReader()
+    {
+        AddJob("wait-1", Station.You);
+        AddJob("wait-2", Station.You, job => job with { IsOnHold = true });
+        AddJob("wait-3", Station.Build, job => job with { ParkedFor = ParkReason.Question, Reason = "Which one?" });
+        AddJob("wait-4", Station.Queue, job => job with { ParkedFor = ParkReason.Blocker, Reason = "Waits." });
+
+        JsonElement[] jobs = [.. (await GetJsonAsync("/api/state")).GetProperty("jobs").EnumerateArray()];
+        bool Waits(string id) => jobs.Single(job => job.GetProperty("id").GetString() == id).GetProperty("waitsOnReader").GetBoolean();
+
+        Assert.True(Waits("wait-1"));
+        Assert.False(Waits("wait-2"));
+        Assert.True(Waits("wait-3"));
+        Assert.False(Waits("wait-4"));
+    }
+
+    [Fact]
+    public async Task GetFile_ImageFile_ServesTheBytesWithItsImageType()
+    {
+        string folder = AddJob("image-file-1", Station.You);
+        Directory.CreateDirectory(Path.Combine(folder, "round-1"));
+        File.WriteAllBytes(Path.Combine(folder, "round-1", "screen.png"), PngFile);
+
+        HttpResponseMessage response = await _client.GetAsync("/api/jobs/image-file-1/files/round-1/screen.png");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("image/png", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(PngFile, await response.Content.ReadAsByteArrayAsync());
+    }
+
+    [Fact]
     public async Task Feedback_JobAtYou_ReturnsToBuildAndKeepsText()
     {
         string folder = AddJob("feedback-1", Station.You);

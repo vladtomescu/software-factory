@@ -28,6 +28,12 @@ public abstract record JobMove
 
     public sealed record Reject : JobMove;
 
+    /// <summary>He puts the job at You aside. Approve, Feedback and Reject wait until Resume.</summary>
+    public sealed record Hold : JobMove;
+
+    /// <summary>He takes a held job back. It waits at You again, with nothing else changed.</summary>
+    public sealed record Resume : JobMove;
+
     public sealed record Retry : JobMove;
 
     /// <summary>He asks to bring the moved target branch into the open change and push it.</summary>
@@ -58,7 +64,7 @@ public abstract record JobMove
 
 /// <summary>The job's current state does not allow the requested move.</summary>
 public sealed class IllegalJobMoveException(JobRecord job, JobMove move)
-    : InvalidOperationException($"Job {job.Id} at {job.Station} (parked for: {job.ParkedFor?.ToString() ?? "nothing"}, rejected: {job.IsRejected}) refuses {move.GetType().Name}.");
+    : InvalidOperationException($"Job {job.Id} at {job.Station} (parked for: {job.ParkedFor?.ToString() ?? "nothing"}, rejected: {job.IsRejected}, on hold: {job.IsOnHold}) refuses {move.GetType().Name}.");
 
 /// <summary>The only place that decides how a job moves. It holds no I/O: callers save the returned record.</summary>
 public sealed class JobStateMachine
@@ -93,11 +99,13 @@ public sealed class JobStateMachine
             JobMove.Approve when IsActiveAt(job, Station.You) => Enter(job, Station.Deliver) with { IsDeliveryPending = true },
             JobMove.Feedback when IsActiveAt(job, Station.You) => Enter(job, Station.Build) with { Round = 1, SpecRounds = 0 },
             JobMove.Reject when IsActiveAt(job, Station.You) && job.ChangeUrl is null => job with { IsRejected = true, Reason = null },
+            JobMove.Hold when IsActiveAt(job, Station.You) => job with { IsOnHold = true },
+            JobMove.Resume when job.IsOnHold => job with { IsOnHold = false },
             JobMove.Retry when job.IsRejected => Restart(job),
             JobMove.Resync when IsActiveAt(job, Station.Deliver) && job.ChangeUrl is not null && !job.IsDeliveryPending => job with { IsDeliveryPending = true, Reason = null },
             JobMove.ChangeOpened opened when IsActiveAt(job, Station.Deliver) => job with { ChangeUrl = opened.Url, ChangeNextStep = opened.NextStep, IsDeliveryPending = false, Reason = null },
-            JobMove.ChangeMerged when HasOpenChange(job) => Enter(job, Station.Merged) with { ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false },
-            JobMove.ChangeClosed closed when HasOpenChange(job) => job with { Station = Station.You, ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false, Reason = closed.Reason, ChangeUrl = null, ChangeNextStep = null },
+            JobMove.ChangeMerged when HasOpenChange(job) => Enter(job, Station.Merged) with { ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false, IsOnHold = false },
+            JobMove.ChangeClosed closed when HasOpenChange(job) => job with { Station = Station.You, ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false, IsOnHold = false, Reason = closed.Reason, ChangeUrl = null, ChangeNextStep = null },
             JobMove.Released when job is { Station: Station.Merged, IsReleased: false } => job with { IsReleased = true },
             JobMove.Park park when CanPark(job, park.For) => job with { ParkedFor = park.For, Reason = park.Reason, IsLoginFailure = park.IsLoginFailure },
             JobMove.BlockersDone when job.ParkedFor is ParkReason.Blocker => Unpark(job),
@@ -166,7 +174,7 @@ public sealed class JobStateMachine
 
     private static bool IsActive(JobRecord job)
     {
-        return job.ParkedFor is null && !job.IsRejected;
+        return job.ParkedFor is null && !job.IsRejected && !job.IsOnHold;
     }
 
     private static bool IsActiveAt(JobRecord job, Station station)

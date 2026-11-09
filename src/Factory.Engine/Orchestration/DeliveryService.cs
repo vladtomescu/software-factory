@@ -217,6 +217,20 @@ public sealed class DeliveryService
         }
     }
 
+    /// <summary>Takes his Hold: the job stays at You with its worktree, branch and proofs, and waits on nobody until <see cref="Resume"/>.</summary>
+    /// <exception cref="IllegalJobMoveException">The job does not wait at You, or it is held already.</exception>
+    public JobRecord Hold(string jobId)
+    {
+        return Move(jobId, new JobMove.Hold());
+    }
+
+    /// <summary>Takes his Resume: the held job waits at You again.</summary>
+    /// <exception cref="IllegalJobMoveException">The job is not held.</exception>
+    public JobRecord Resume(string jobId)
+    {
+        return Move(jobId, new JobMove.Resume());
+    }
+
     /// <summary>Takes his Resync: the open change gets the same three calls as an Approve, in <see cref="DeliverAsync"/>.</summary>
     /// <exception cref="IllegalJobMoveException">The job has no open change at Deliver, or a delivery is already pending.</exception>
     public JobRecord Resync(string jobId)

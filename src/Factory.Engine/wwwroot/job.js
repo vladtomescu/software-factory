@@ -11,6 +11,7 @@
   const SUMMARY_FILE = 'summary.md';
   const ROUND_FILE = /^round-(\d+)\/(.+)$/;
   const REVIEW_FILE = /^review-(.+)\.md$/;
+  const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
   const RESULT_WORD = /^[`*\s]*(READY|QUESTION|BLOCKED|passed|gaps_found|runtime-unverified|COMMAND:.*)[`*\s]*$/;
   const CRITERION = /^\s*(\d+)[.)]\s+(.*)$/;
   const CRITERION_STATUS = /^(.*):\s*[`*]*(proven|failed|unverified)[`*.]*(?:\s*\((.*)\))?\s*$/i;
@@ -248,7 +249,7 @@
 
   /** The board has no criteria in its state, so this fills each job's slot on its card. A job's text changes only with a new run. */
   async function fillCardProofs(state) {
-    await Promise.all(state.jobs.filter(job => job.station === 'You' && !job.parkedFor && !job.isRejected).map(async job => {
+    await Promise.all(state.jobs.filter(job => job.station === 'You' && !job.parkedFor && !job.isRejected && !job.isOnHold).map(async job => {
       const key = `${job.id}/${job.round}/${job.runCount}`;
       if (!cardProofs.has(key)) cardProofs.set(key, await readCardProof(job));
       const criteria = cardProofs.get(key);
@@ -661,22 +662,33 @@
     return block;
   }
 
-  /** Approve and Reject stay in reach while the panel scrolls. */
+  /** Approve, Hold and Reject stay in reach while the panel scrolls. */
   function decideBlock(job, delivery) {
     const approve = button('Approve', `${job.id}:approve`, 'button approve', node => act(node, () => post(jobPath(job.id, '/approve'))));
     approve.disabled = !delivery;
+    const hold = button('Hold', `${job.id}:hold`, 'button hold', node => act(node, () => post(jobPath(job.id, '/hold'))));
     const reject = button('Reject', `${job.id}:reject`, 'button reject', node => {
       if (window.confirm('Reject this job? This removes its worktree and ends the job.')) {
         act(node, () => post(jobPath(job.id, '/reject')));
       }
     });
     const row = element('div', 'decide-row');
-    row.append(approve, reject);
+    row.append(approve, hold, reject);
     const approveText = delivery
       ? `Approve makes one commit, one push and one ${names().change}, with the text on this page.`
       : 'Approve stays off, because the job has no complete delivery text.';
     const block = element('div', 'decide');
-    block.append(row, element('p', '', `${approveText} Reject removes the worktree and ends the job. Nothing goes out.`));
+    block.append(row, element('p', '', `${approveText} Hold keeps the job as it is until you resume it. Reject removes the worktree and ends the job. Nothing goes out.`));
+    return block;
+  }
+
+  /** A held job keeps its worktree, branch and proofs. Resume returns it to your decision. */
+  function resumeBlock(job) {
+    const resume = button('Resume', `${job.id}:resume`, 'button hold', node => act(node, () => post(jobPath(job.id, '/resume'))));
+    const row = element('div', 'decide-row');
+    row.append(resume);
+    const block = element('div', 'decide');
+    block.append(row, element('p', '', 'The job is on hold. Resume brings back Approve, Feedback and Reject.'));
     return block;
   }
 
@@ -684,7 +696,9 @@
     const job = detail.job;
     const nodes = [];
     if (job.changeUrl) nodes.push(changeLink(job));
-    nodes.push(...detail.actions.map(action => jobActionBlock(job.id, action)), feedbackPart(job), decideBlock(job, delivery));
+    nodes.push(...detail.actions.map(action => jobActionBlock(job.id, action)));
+    if (job.isOnHold) return [...nodes, resumeBlock(job)];
+    nodes.push(feedbackPart(job), decideBlock(job, delivery));
     return nodes;
   }
 
@@ -783,7 +797,7 @@
   function decisionPanel(detail, delivery, criteria) {
     const job = detail.job;
     const atYou = job.station === 'You' && !job.parkedFor && !job.isRejected;
-    const title = atYou ? 'Your decision' : 'State';
+    const title = atYou ? (job.isOnHold ? 'On hold' : 'Your decision') : 'State';
     const panel = element('aside', waitsOnReader(job) ? 'panel panel-waits' : 'panel');
     panel.setAttribute('aria-label', title);
     panel.append(element('h3', 'panel-title', title));
@@ -1010,8 +1024,21 @@
     });
   }
 
+  /** An image file shows as the image. Its address changes with the file, so the browser never shows an old copy. */
+  function imageFileBlock(jobId, file) {
+    const head = [element('span', 'job-file-name', file.name), element('span', 'job-file-size', `${file.size} bytes`)];
+    return collapsible(`${jobId}:file:${file.name}`, head, () => {
+      const image = element('img', 'job-file-image');
+      image.src = `${filePath(jobId, file.name)}?v=${encodeURIComponent(file.writtenAt)}`;
+      image.alt = file.name;
+      image.loading = 'lazy';
+      return image;
+    }, false);
+  }
+
   function filesSection(jobId, files, texts) {
     return part(jobId, 'Job files', hint(files.length === 1 ? '1 file' : `${files.length} files`), () => files.map(file => {
+      if (IMAGE_FILE.test(file.name)) return imageFileBlock(jobId, file);
       const text = texts.get(file.name) ?? '';
       const fileSummary = sectionOf(text, 'Summary');
       const label = file.name === TICKET_FILE ? `${capitalize(names().ticket)} text` : file.name;
@@ -1118,7 +1145,7 @@
     const text = await response.text();
     if (text === lastSignature) return;
     const detail = JSON.parse(text);
-    const texts = await readFileTexts(jobId, detail.files);
+    const texts = await readFileTexts(jobId, detail.files.filter(file => !IMAGE_FILE.test(file.name)));
     if (number !== loadNumber) return;
     lastSignature = text;
     render({ detail, texts, diff: lastData?.diff ?? null });
@@ -1263,6 +1290,7 @@
         margin: 6px 0 2px; padding: 8px 10px; border-radius: 6px; background: var(--floor);
         font: 13px/1.5 var(--code); white-space: pre-wrap; overflow-wrap: anywhere;
       }
+      .job-file-image { display: block; max-width: 100%; height: auto; margin: 6px 0 2px; border: 1px solid var(--line); border-radius: 6px; }
       .job-diff { margin-top: 6px; border-radius: 6px; overflow: hidden; font: 13px/1.5 var(--code); }
       .job-diff-line { display: block; min-height: 1.5em; padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
       .job-diff-add { background: var(--diff-add); color: var(--diff-add-text); }
@@ -1354,6 +1382,8 @@
       }
       .approve:hover { border-color: var(--dust); background: var(--dust); }
       .approve:disabled:hover { background: var(--chalk); }
+      .hold { min-height: 48px; border-color: var(--line); color: var(--dust); }
+      .hold:hover { border-color: var(--dust); color: var(--chalk); }
       .reject { min-height: 48px; border-color: var(--alarm); color: var(--alarm); }
       .reject:hover { background: var(--alarm-floor); }
       .decide p { margin-top: 8px; color: var(--dust); font-size: 13px; line-height: 1.35; }

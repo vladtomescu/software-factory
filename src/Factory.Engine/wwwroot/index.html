@@ -336,16 +336,32 @@
   /* The lanes */
   .lane { margin-top: 44px; }
 
-  .lane-head { margin-bottom: 10px; font: 600 18px/1.2 var(--display); }
-
   .lane-cards { display: flex; flex-direction: column; gap: 10px; }
 
-  /* Parked takes the width, and the merged jobs sit beside it as a short list. */
-  .lanes-row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 0 32px; align-items: start; }
+  /* The backlog: one row of tabs on a thin line. The chosen tab carries a thin underline, never a fill. */
+  .backlog-tabs { display: flex; flex-wrap: wrap; gap: 0 22px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
 
-  .merged-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.4; }
+  .backlog-tab {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 7px;
+    min-height: 40px;
+    margin-bottom: -1px;
+    padding: 0 2px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--dust);
+    font: 600 17px/1.2 var(--display);
+    cursor: pointer;
+  }
 
-  .merged-list li { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 6px 0 6px 10px; border-left: 3px solid var(--line); min-width: 0; }
+  .backlog-tab:hover { color: var(--chalk); }
+
+  .backlog-tab[aria-selected="true"] { color: var(--chalk); border-bottom-color: var(--dust); }
+
+  /* A merged job holds a card-title link, so it needs a positioned box for that link's layer. */
+  .merged-item { position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 6px 0 6px 10px; border-left: 3px solid var(--line); font-size: 14px; line-height: 1.4; }
 
   .empty-note { color: var(--dust); }
 
@@ -406,7 +422,7 @@
 
     .lane { margin-top: 30px; }
 
-    .lanes-row { grid-template-columns: minmax(0, 1fr); }
+    .backlog-tabs { gap: 0 16px; }
 
     .bay { grid-template-columns: minmax(0, 1fr); padding: 12px; }
 
@@ -442,19 +458,9 @@
 <div id="banners" aria-live="polite"></div>
 <main>
   <div id="line" class="line"></div>
-  <div class="lanes-row">
-    <section class="lane" aria-labelledby="parked-head">
-      <h2 id="parked-head" class="lane-head">Parked <span id="parked-count" class="count"></span></h2>
-      <div id="parked-cards" class="lane-cards"></div>
-    </section>
-    <section class="lane" aria-labelledby="merged-head">
-      <h2 id="merged-head" class="lane-head">Merged, not released <span id="merged-count" class="count"></span></h2>
-      <ul id="merged-list" class="merged-list"></ul>
-    </section>
-  </div>
-  <section id="rejected-lane" class="lane" aria-labelledby="rejected-head" hidden>
-    <h2 id="rejected-head" class="lane-head">Rejected <span id="rejected-count" class="count"></span></h2>
-    <div id="rejected-cards" class="lane-cards"></div>
+  <section class="lane" aria-label="Backlog">
+    <div id="backlog-tabs" class="backlog-tabs" role="tablist"></div>
+    <div id="backlog-panel" class="lane-cards" role="tabpanel"></div>
   </section>
 </main>
 <script>
@@ -509,10 +515,6 @@ async function post(path, body) {
   return reply;
 }
 
-function isParkedOnLine(job) {
-  return Boolean(job.parkedFor) && !job.isRejected;
-}
-
 function isAtWork(job) {
   return !job.parkedFor && !job.isRejected && !job.fault && AGENT_STATIONS.includes(job.station);
 }
@@ -531,12 +533,26 @@ function isWorking(job) {
   return isAtWork(job) || job.isDeliveryPending || (job.station === 'Merged' && job.isWrappingUp && !job.problem);
 }
 
-function waitsForLogin(job) {
-  return !job.isRejected && job.isLoginFailure;
+/** The engine decides which jobs need his action now. A held job waits on nobody. */
+function waitsOnReader(job) {
+  return job.waitsOnReader;
 }
 
-function waitsOnReader(job) {
-  return waitsForAnswer(job) || waitsForLogin(job) || waitsForMerge(job) || (!job.isRejected && !job.parkedFor && job.station === 'You');
+/** A parked job whose next step is his: an answer, a command result or a login. It stands in the You column. */
+function parkedForReader(job) {
+  return waitsForAnswer(job) || (!job.isRejected && job.isLoginFailure);
+}
+
+/** A parked job that waits on something other than him: a blocker, a usage limit or the environment. */
+function isBlocked(job) {
+  return Boolean(job.parkedFor) && !job.isRejected && !parkedForReader(job);
+}
+
+/** A job at You or a parked job that waits on him. A held job leaves the line for the On hold tab. */
+function standsAt(job, station) {
+  if (job.isRejected || job.isOnHold) return false;
+  if (station === 'You' && parkedForReader(job)) return true;
+  return !job.parkedFor && job.station === station;
 }
 
 function progressBar(job) {
@@ -627,6 +643,25 @@ function parkedKind(job) {
   }
 }
 
+/** What the parked job needs from him: the question, or the command to run, on its card. */
+function parkedNeed(job) {
+  if (job.parkedFor === 'Command') return element('code', 'card-command card-above', job.reason);
+  if (job.parkedFor === 'Question') return element('p', 'card-note', job.reason);
+  return job.reason ? element('p', 'card-note', clientWords(job.reason)) : null;
+}
+
+/** A parked job in the You column: it waits for his answer, the result of his command or his login. */
+function readerCard(job) {
+  const card = element('article', 'card');
+  card.append(jobTitle(job), ticketLine(job), element('p', 'card-waits', parkedKind(job)));
+  const need = parkedNeed(job);
+  if (need) card.append(need);
+  const facts = jobFacts(job);
+  facts.prepend(element('span', '', `Stopped at ${job.station}`));
+  card.append(...jobAlerts(job), facts);
+  return card;
+}
+
 function bayColumn(...nodes) {
   const column = element('div');
   column.append(...nodes);
@@ -634,14 +669,8 @@ function bayColumn(...nodes) {
 }
 
 function parkedCard(job) {
-  const why = bayColumn(element('p', waitsForAnswer(job) ? 'card-waits' : 'card-kind', parkedKind(job)));
-  if (job.parkedFor === 'Command') {
-    why.append(element('code', 'card-command card-above', job.reason));
-  } else if (job.parkedFor === 'Question') {
-    why.append(element('p', 'bay-reason', job.reason));
-  } else if (job.reason) {
-    why.append(element('p', 'bay-reason', clientWords(job.reason)));
-  }
+  const why = bayColumn(element('p', 'card-kind', parkedKind(job)));
+  if (job.reason) why.append(element('p', 'bay-reason', clientWords(job.reason)));
   why.append(...jobAlerts(job));
   const facts = jobFacts(job);
   facts.prepend(element('span', '', `Stopped at ${job.station}`));
@@ -652,12 +681,26 @@ function parkedCard(job) {
 
 /** A merged job waits here until its change reaches a release. The findings run and the cleanup still run in this list. */
 function mergedItem(job) {
-  const item = element('li');
+  const item = element('article', 'merged-item');
   item.append(jobTitle(job), ticketLine(job));
   if (isWorking(job)) item.append(element('p', 'working-label', 'Findings run'));
   if (job.changeUrl) item.append(changeLink(job));
   item.append(...jobAlerts(job));
   return item;
+}
+
+/** A held job keeps its worktree, branch and proofs. Resume returns it to You. */
+function heldCard(job) {
+  const resume = element('button', 'button card-above', 'Resume');
+  resume.type = 'button';
+  resume.dataset.key = `resume:${job.id}`;
+  resume.addEventListener('click', () => act(resume, () => post(`/api/jobs/${encodeURIComponent(job.id)}/resume`)));
+  const why = bayColumn(element('p', 'card-kind', 'On hold'));
+  if (job.changeUrl) why.append(changeLink(job));
+  why.append(...jobAlerts(job));
+  const bay = element('article', 'bay');
+  bay.append(bayColumn(jobTitle(job), ticketLine(job)), why, bayColumn(jobFacts(job), resume));
+  return bay;
 }
 
 function rejectedCard(job) {
@@ -776,11 +819,10 @@ function renderStartForm(names) {
 }
 
 function renderStations(state) {
-  const onLine = state.jobs.filter(job => !job.isRejected && !job.parkedFor);
   for (const station of STATIONS) {
     const column = document.getElementById(`station-${station}`);
-    const jobs = onLine.filter(job => job.station === station);
-    const cards = jobs.map(stationCard);
+    const jobs = state.jobs.filter(job => standsAt(job, station));
+    const cards = jobs.map(job => job.parkedFor ? readerCard(job) : stationCard(job));
     if (station === 'Queue') cards.push(...state.pendingTickets.map(pendingCard));
     column.querySelector('.cards').replaceChildren(...cards);
     column.querySelector('.count').textContent = cards.length;
@@ -792,21 +834,58 @@ function renderStations(state) {
   }
 }
 
-function renderLanes(jobs) {
-  const parked = jobs.filter(isParkedOnLine);
-  const rejected = jobs.filter(job => job.isRejected);
-  const parkedCards = parked.map(parkedCard);
-  if (parkedCards.length === 0) parkedCards.push(element('p', 'empty-note', 'No job is parked.'));
-  document.getElementById('parked-cards').replaceChildren(...parkedCards);
-  document.getElementById('parked-count').textContent = parked.length;
-  const merged = jobs.filter(job => job.station === 'Merged' && !job.isReleased);
-  const mergedItems = merged.map(mergedItem);
-  if (mergedItems.length === 0) mergedItems.push(element('li', 'empty-note', 'Nothing waits for a release.'));
-  document.getElementById('merged-list').replaceChildren(...mergedItems);
-  document.getElementById('merged-count').textContent = merged.length;
-  document.getElementById('rejected-lane').hidden = rejected.length === 0;
-  document.getElementById('rejected-cards').replaceChildren(...rejected.map(rejectedCard));
-  document.getElementById('rejected-count').textContent = rejected.length;
+/** The backlog tabs: each picks its jobs, draws one of them, and says what an empty tab means. */
+const BACKLOG_TABS = [
+  { name: 'blocked', label: 'Blocked', pick: isBlocked, draw: parkedCard, empty: 'No job is blocked.' },
+  { name: 'held', label: 'On hold', pick: job => job.isOnHold && !job.isRejected, draw: heldCard, empty: 'No job is on hold.' },
+  { name: 'merged', label: 'Merged, not released', pick: job => job.station === 'Merged' && !job.isReleased, draw: mergedItem, empty: 'Nothing waits for a release.' },
+  { name: 'rejected', label: 'Rejected', pick: job => job.isRejected, draw: rejectedCard, empty: 'No job is rejected.' },
+];
+const BACKLOG_TAB_STORE = 'factory-board-backlog-tab';
+
+let backlogTab = readBacklogTab();
+
+function readBacklogTab() {
+  try {
+    const stored = localStorage.getItem(BACKLOG_TAB_STORE);
+    return BACKLOG_TABS.some(tab => tab.name === stored) ? stored : BACKLOG_TABS[0].name;
+  } catch {
+    return BACKLOG_TABS[0].name;
+  }
+}
+
+function chooseBacklogTab(name) {
+  backlogTab = name;
+  try {
+    localStorage.setItem(BACKLOG_TAB_STORE, name);
+  } catch {
+    // The choice still holds until the page reloads.
+  }
+  if (boardState) renderBacklog(boardState.jobs);
+}
+
+function backlogTabButton(tab, count) {
+  const button = element('button', 'backlog-tab', tab.label);
+  button.type = 'button';
+  button.id = `backlog-tab-${tab.name}`;
+  button.dataset.key = `backlog-tab:${tab.name}`;
+  button.setAttribute('role', 'tab');
+  button.setAttribute('aria-selected', String(tab.name === backlogTab));
+  button.setAttribute('aria-controls', 'backlog-panel');
+  button.append(element('span', 'count', String(count)));
+  button.addEventListener('click', () => chooseBacklogTab(tab.name));
+  return button;
+}
+
+function renderBacklog(jobs) {
+  const picked = new Map(BACKLOG_TABS.map(tab => [tab.name, jobs.filter(tab.pick)]));
+  document.getElementById('backlog-tabs').replaceChildren(...BACKLOG_TABS.map(tab => backlogTabButton(tab, picked.get(tab.name).length)));
+  const tab = BACKLOG_TABS.find(candidate => candidate.name === backlogTab);
+  const cards = picked.get(tab.name).map(tab.draw);
+  if (cards.length === 0) cards.push(element('p', 'empty-note', tab.empty));
+  const panel = document.getElementById('backlog-panel');
+  panel.setAttribute('aria-labelledby', `backlog-tab-${tab.name}`);
+  panel.replaceChildren(...cards);
 }
 
 function render(state) {
@@ -815,7 +894,7 @@ function render(state) {
   renderPanelLinks(state.panels);
   renderGauges(state.jobs);
   renderStations(state);
-  renderLanes(state.jobs);
+  renderBacklog(state.jobs);
   const title = state.boardTitle || DEFAULT_BOARD_TITLE;
   document.querySelector('.home').textContent = title;
   const waiting = state.jobs.filter(waitsOnReader).length;

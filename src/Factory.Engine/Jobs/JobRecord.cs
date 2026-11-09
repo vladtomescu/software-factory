@@ -44,6 +44,9 @@ public sealed record JobRecord
     /// <summary>Each command the job's runs were denied, once. <c>runs.jsonl</c> holds them per run.</summary>
     public IReadOnlyList<string> DeniedCommands { get; init; } = [];
 
+    /// <summary>True while he holds the job at You. It keeps its station, worktree, branch and proofs, and it waits on nobody until Resume.</summary>
+    public bool IsOnHold { get; init; }
+
     /// <summary>True after Reject. The job stays off the board's stations until Retry.</summary>
     public bool IsRejected { get; init; }
 

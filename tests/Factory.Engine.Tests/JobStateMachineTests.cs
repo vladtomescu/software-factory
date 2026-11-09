@@ -53,6 +53,8 @@ public class JobStateMachineTests
         ["VerifyOpenChange/Environment"] = BuiltJob with { Station = Station.Verify, ChangeUrl = ChangeUrl, ParkedFor = ParkReason.Environment },
         ["ReviewOpenChange"] = BuiltJob with { Station = Station.Review, ChangeUrl = ChangeUrl },
         ["YouOpenChange"] = BuiltJob with { Station = Station.You, ChangeUrl = ChangeUrl },
+        ["YouHeld"] = BuiltJob with { Station = Station.You, IsOnHold = true },
+        ["YouOpenChangeHeld"] = BuiltJob with { Station = Station.You, ChangeUrl = ChangeUrl, IsOnHold = true },
         ["RejectedOpenChange"] = BuiltJob with { Station = Station.You, ChangeUrl = ChangeUrl, IsRejected = true },
         ["MergedOpenChange"] = BuiltJob with { Station = Station.Merged, ChangeUrl = ChangeUrl },
         ["MergedReleased"] = BuiltJob with { Station = Station.Merged, ChangeUrl = ChangeUrl, IsReleased = true },
@@ -70,6 +72,8 @@ public class JobStateMachineTests
         ["Approve"] = new JobMove.Approve(),
         ["Feedback"] = new JobMove.Feedback(),
         ["Reject"] = new JobMove.Reject(),
+        ["Hold"] = new JobMove.Hold(),
+        ["Resume"] = new JobMove.Resume(),
         ["Retry"] = new JobMove.Retry(),
         ["Resync"] = new JobMove.Resync(),
         ["ChangeOpened"] = new JobMove.ChangeOpened("https://host.test/change/1", "Merge it"),
@@ -118,6 +122,13 @@ public class JobStateMachineTests
         [("You", "Approve")] = (Station.Deliver, null, false),
         [("You", "Feedback")] = (Station.Build, null, false),
         [("You", "Reject")] = (Station.You, null, true),
+        [("You", "Hold")] = (Station.You, null, false),
+
+        [("YouHeld", "Resume")] = (Station.You, null, false),
+
+        [("YouOpenChangeHeld", "Resume")] = (Station.You, null, false),
+        [("YouOpenChangeHeld", "ChangeMerged")] = (Station.Merged, null, false),
+        [("YouOpenChangeHeld", "ChangeClosed")] = (Station.You, null, false),
 
         [("Deliver", "ChangeOpened")] = (Station.Deliver, null, false),
         [("Deliver", "FailRound")] = (Station.Build, null, false),
@@ -170,6 +181,7 @@ public class JobStateMachineTests
         [("YouOpenChange", "Feedback")] = (Station.Build, null, false),
         [("YouOpenChange", "ChangeMerged")] = (Station.Merged, null, false),
         [("YouOpenChange", "ChangeClosed")] = (Station.You, null, false),
+        [("YouOpenChange", "Hold")] = (Station.You, null, false),
 
         [("Merged", "Released")] = (Station.Merged, null, false),
         [("MergedOpenChange", "Released")] = (Station.Merged, null, false),
@@ -260,6 +272,28 @@ public class JobStateMachineTests
         JobRecord moved = _machine.Apply(merged, new JobMove.Released());
 
         Assert.Equal(merged with { IsReleased = true }, moved);
+    }
+
+    [Fact]
+    public void Apply_HoldThenResume_KeepsEverythingElse()
+    {
+        JobRecord atYou = States["YouOpenChange"] with { WorktreeFolder = Worktree, TargetBranch = Target, Reason = "round failed" };
+
+        JobRecord held = _machine.Apply(atYou, new JobMove.Hold());
+        JobRecord resumed = _machine.Apply(held, new JobMove.Resume());
+
+        Assert.Equal(atYou with { IsOnHold = true }, held);
+        Assert.Equal(atYou, resumed);
+    }
+
+    [Theory]
+    [InlineData("ChangeMerged")]
+    [InlineData("ChangeClosed")]
+    public void Apply_ChangeEndsWhileHeld_ClearsTheHold(string move)
+    {
+        JobRecord moved = _machine.Apply(States["YouOpenChangeHeld"], Moves[move]);
+
+        Assert.False(moved.IsOnHold);
     }
 
     [Fact]
