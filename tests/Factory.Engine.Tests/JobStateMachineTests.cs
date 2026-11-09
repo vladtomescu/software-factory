@@ -82,6 +82,7 @@ public class JobStateMachineTests
         ["Park:UsageLimit"] = new JobMove.Park(ParkReason.UsageLimit, "waits"),
         ["Park:Environment"] = new JobMove.Park(ParkReason.Environment, "waits"),
         ["BlockersDone"] = new JobMove.BlockersDone(),
+        ["RunNext"] = new JobMove.RunNext(DateTimeOffset.UnixEpoch),
         ["Answer"] = new JobMove.Answer(),
         ["TryAgain"] = new JobMove.TryAgain(),
     };
@@ -177,6 +178,7 @@ public class JobStateMachineTests
         [("RejectedOpenChange", "Retry")] = (Station.Queue, null, false),
 
         [("Queue/Blocker", "BlockersDone")] = (Station.Queue, null, false),
+        [("Queue", "RunNext")] = (Station.Queue, null, false),
         [("Queue/Environment", "TryAgain")] = (Station.Queue, null, false),
         [("Spec/Question", "Answer")] = (Station.Spec, null, false),
         [("Spec/UsageLimit", "TryAgain")] = (Station.Spec, null, false),

@@ -28,7 +28,8 @@ public sealed record JobCard(
     IReadOnlyList<string> DeniedCommands,
     int RunCount,
     bool IsWrappingUp,
-    bool IsReleased);
+    bool IsReleased,
+    bool IsRunNext);
 
 /// <summary>A manual ticket that waits for Start.</summary>
 public sealed record PendingTicket(string Id, string Url, string Title);
@@ -112,6 +113,7 @@ public static class BoardApi
         api.MapPost("/jobs/{id}/answer", (string id, TextRequest? body, FactoryHost factory) => string.IsNullOrWhiteSpace(body?.Text)
             ? Results.BadRequest(new ErrorBody("An answer needs text."))
             : Act(factory, id, job => factory.Stations.Answer(job.Id, body.Text)));
+        api.MapPost("/jobs/{id}/run-next", (string id, FactoryHost factory) => Act(factory, id, job => factory.Queue.RunNext(job.Id)));
         api.MapPost("/jobs/{id}/resync", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.Resync(job.Id)));
         api.MapPost("/jobs/{id}/reject", (string id, FactoryHost factory, IHostApplicationLifetime lifetime) =>
             ActAsync(factory, id, job => factory.Delivery.RejectAsync(job.Id, lifetime.ApplicationStopping)));
@@ -378,7 +380,8 @@ public static class BoardApi
             job.DeniedCommands,
             CountRuns(folder),
             job.Station == Station.Merged && !File.Exists(Path.Combine(folder, DeliveryService.CleanupFileName)),
-            job.IsReleased);
+            job.IsReleased,
+            job.RunNextAt is not null);
     }
 
     /// <summary>The first quoted line of <c>ticket.md</c> reads <c>&lt;id&gt;: &lt;title&gt;</c>. The id alone stands in when the file is missing.</summary>

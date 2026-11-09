@@ -282,6 +282,46 @@ public sealed class QueueServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetStartable_RunNext_PutsTheLatestMarkFirstAndKeepsTheRestInOrder()
+    {
+        _tickets.AddRange([Ticket("t1"), Ticket("t2"), Ticket("t3"), Ticket("t4")]);
+        QueueService queue = NewQueue(concurrency: 4);
+        await queue.PollAsync();
+        JobStore store = Store;
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        store.Save(store.Load("t3")! with { RunNextAt = now.AddMinutes(-1) });
+        store.Save(store.Load("t4")! with { RunNextAt = now });
+
+        Assert.Equal(new[] { "t4", "t3", "t1", "t2" }, queue.GetStartable().Select(job => job.Id));
+    }
+
+    [Fact]
+    public async Task RunNext_QueuedJob_TakesTheOnlyFreeSlot()
+    {
+        _tickets.AddRange([Ticket("t1"), Ticket("t2")]);
+        QueueService queue = NewQueue(concurrency: 1);
+        await queue.PollAsync();
+
+        JobRecord marked = queue.RunNext("t2");
+
+        Assert.NotNull(marked.RunNextAt);
+        Assert.NotNull(Store.Load("t2")!.RunNextAt);
+        Assert.Equal("t2", Assert.Single(queue.GetStartable()).Id);
+    }
+
+    [Fact]
+    public async Task RunNext_JobPastQueue_IsRefused()
+    {
+        _tickets.Add(Ticket("t1"));
+        QueueService queue = NewQueue();
+        await queue.PollAsync();
+        JobStore store = Store;
+        store.Save(store.Load("t1")! with { Station = Station.Build });
+
+        Assert.Throws<IllegalJobMoveException>(() => queue.RunNext("t1"));
+    }
+
+    [Fact]
     public async Task GetStartable_FreeSlots_ReturnsAtMostTheFreeCount()
     {
         _tickets.AddRange([Ticket("t1"), Ticket("t2"), Ticket("t3")]);

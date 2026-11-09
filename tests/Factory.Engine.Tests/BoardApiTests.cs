@@ -332,6 +332,19 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
+    public async Task RunNext_JobPastQueue_ReturnsConflictAndUnknownJobReturnsNotFound()
+    {
+        AddJob("run-next-1", Station.Build);
+
+        HttpResponseMessage wrongStation = await _client.PostAsync("/api/jobs/run-next-1/run-next", null);
+
+        Assert.Equal(HttpStatusCode.Conflict, wrongStation.StatusCode);
+        Assert.Contains("RunNext", (await ReadJsonAsync(wrongStation)).GetProperty("error").GetString());
+        Assert.Null(_factory.Host.Store.Load("run-next-1")!.RunNextAt);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/api/jobs/nope/run-next", null)).StatusCode);
+    }
+
+    [Fact]
     public async Task Feedback_JobAtYou_ReturnsToBuildAndKeepsText()
     {
         string folder = AddJob("feedback-1", Station.You);

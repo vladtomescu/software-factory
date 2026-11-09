@@ -20,6 +20,9 @@ public sealed record JobRecord
     /// <summary>Why the job parked, failed its round or returned to You. The next move clears it, so it always describes the latest move.</summary>
     public string? Reason { get; init; }
 
+    /// <summary>When he asked this queued job to start before the others, otherwise null. The latest ask starts first.</summary>
+    public DateTimeOffset? RunNextAt { get; init; }
+
     /// <summary>The job's worktree, which the client's prepare script created. Null until the job starts.</summary>
     public string? WorktreeFolder { get; init; }
 

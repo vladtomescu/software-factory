@@ -193,7 +193,16 @@ public sealed class QueueService
         }
     }
 
-    /// <summary>Returns the jobs that may start now: they sit at Queue with no park and no rejection, and a slot is free. The station runner moves each with <see cref="JobMove.Start"/>, which takes its slot.</summary>
+    /// <summary>Marks a queued job to take the next free slot, ahead of the jobs he did not mark.</summary>
+    /// <exception cref="IllegalJobMoveException">The job does not wait at Queue, or it is parked or rejected.</exception>
+    public JobRecord RunNext(string jobId)
+    {
+        JobRecord job = _store.Load(jobId) ?? throw new InvalidOperationException($"No job '{jobId}'.");
+
+        return Move(job, new JobMove.RunNext(DateTimeOffset.UtcNow));
+    }
+
+    /// <summary>Returns the jobs that may start now: they sit at Queue with no park and no rejection, and a slot is free. Jobs he marked Run next come first, the latest mark first. The station runner moves each with <see cref="JobMove.Start"/>, which takes its slot.</summary>
     public IReadOnlyList<JobRecord> GetStartable()
     {
         IReadOnlyList<JobRecord> jobs = _store.LoadAll();
@@ -204,7 +213,12 @@ public sealed class QueueService
             return [];
         }
 
-        return jobs.Where(job => job is { Station: Station.Queue, ParkedFor: null, IsRejected: false }).Take(free).ToList();
+        return jobs
+            .Where(job => job is { Station: Station.Queue, ParkedFor: null, IsRejected: false })
+            .OrderBy(job => job.RunNextAt is null)
+            .ThenByDescending(job => job.RunNextAt)
+            .Take(free)
+            .ToList();
     }
 
     private JobRecord CreateJob(QueuedTicket ticket)

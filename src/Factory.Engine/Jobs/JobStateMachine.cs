@@ -47,6 +47,9 @@ public abstract record JobMove
 
     public sealed record BlockersDone : JobMove;
 
+    /// <summary>He asks for this queued job to take the next free slot.</summary>
+    public sealed record RunNext(DateTimeOffset At) : JobMove;
+
     public sealed record Answer : JobMove;
 
     /// <summary>The engine tries again after a usage limit or an environment failure.</summary>
@@ -98,6 +101,7 @@ public sealed class JobStateMachine
             JobMove.Released when job is { Station: Station.Merged, IsReleased: false } => job with { IsReleased = true },
             JobMove.Park park when CanPark(job, park.For) => job with { ParkedFor = park.For, Reason = park.Reason, IsLoginFailure = park.IsLoginFailure },
             JobMove.BlockersDone when job.ParkedFor is ParkReason.Blocker => Unpark(job),
+            JobMove.RunNext next when IsActiveAt(job, Station.Queue) => job with { RunNextAt = next.At },
             JobMove.Answer when job.ParkedFor is ParkReason.Question or ParkReason.Command => Unpark(job),
             JobMove.TryAgain when job.ParkedFor is ParkReason.UsageLimit or ParkReason.Environment => Unpark(job),
             _ => null,

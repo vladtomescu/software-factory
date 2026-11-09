@@ -603,7 +603,18 @@ function stationCard(job) {
   if (job.reason) card.append(element('p', 'card-note', clientWords(job.reason)));
   if (job.changeUrl) card.append(changeLink(job));
   card.append(...jobAlerts(job), jobFacts(job));
+  if (job.station === 'Queue') card.append(runNextControl(job));
   return card;
+}
+
+/** A queued job either shows that it runs next or offers to. The latest Run next starts first. */
+function runNextControl(job) {
+  if (job.isRunNext) return element('p', 'card-kind', 'Runs next');
+  const button = element('button', 'button card-above', 'Run next');
+  button.type = 'button';
+  button.dataset.key = `run-next:${job.id}`;
+  button.addEventListener('click', () => act(button, () => post(`/api/jobs/${encodeURIComponent(job.id)}/run-next`)));
+  return button;
 }
 
 function parkedKind(job) {
