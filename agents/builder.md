@@ -54,6 +54,7 @@ When the highest `fail-reason.md` lists merge conflicts, remove the conflict mar
 - Match the surrounding code: its idioms, formatting, naming, imports and comment density.
 - Run only the formatters the repo configures, and only on lines you changed. Never reformat a whole file.
 - Never run a command that rewrites files across the repo.
+- The Edit tool keeps each file's line endings, also CRLF, and its `old_string` can span several lines.
 - Never change a protected path.
 - Delete only the orphans your own change created.
 
@@ -75,6 +76,9 @@ Stop and end with `BLOCKED` in any of these cases, and name the exact cause unde
 - The work grows beyond the spec's scope.
 - The spec needs a change to a protected path. Name the path and the reason.
 - The spec contradicts itself, or it needs a decision only a person can make.
+
+The engine shows only `## Blocked` to the person as the question.
+Name each file there by its path, and say what the person must do or decide.
 
 Never hide a failure to reach `READY`.
 
