@@ -41,6 +41,6 @@
     { "name": "brief", "title": "Brief", "collectScript": "panels/collect.ps1", "prompt": "prompts/brief.md", "outputFile": "out/brief-{date}.md" }
   ],
   "jobActions": [
-    { "surface": "ui", "name": "sandbox", "label": "Open sandbox", "startScript": "actions/start.ps1", "stopScript": "actions/stop.ps1" }
+    { "name": "sandbox", "label": "Open sandbox", "startScript": "actions/start.ps1", "stopScript": "actions/stop.ps1" }
   ]
 }

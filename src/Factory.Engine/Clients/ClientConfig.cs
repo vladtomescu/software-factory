@@ -34,8 +34,15 @@ public sealed record PanelConfig(string Name, string Title, string CollectScript
 /// <summary>The project of a ticket and the ticket's number inside it. <see cref="Project"/> is null when the ticket id holds no project path, and <see cref="Number"/> is then the whole id.</summary>
 public sealed record TicketProject(string? Project, string Number);
 
-/// <summary>A job action offered for one surface, started and stopped by client scripts.</summary>
-public sealed record JobActionConfig(string Surface, string Name, string Label, string StartScript, string StopScript);
+/// <summary>A job action, started and stopped by client scripts. Only jobs whose ticket lies in one of <see cref="Projects"/> offer it, and without that list every job does.</summary>
+public sealed record JobActionConfig(string Name, string Label, string StartScript, string StopScript, IReadOnlyList<string>? Projects = null)
+{
+    /// <summary>Tells whether a job with this ticket id offers the action. Project paths match without regard to case.</summary>
+    public bool IsOfferedFor(string ticketId)
+    {
+        return Projects is null || (ClientConfig.ProjectPathOf(ticketId) is { } path && Projects.Contains(path, StringComparer.OrdinalIgnoreCase));
+    }
+}
 
 /// <summary>The model of one role per job risk. In <c>client.json</c> a role holds one model name for every risk, or an object with <c>low</c>, <c>medium</c> and <c>high</c>.</summary>
 public sealed record RoleModel(string Low, string Medium, string High)
@@ -111,7 +118,7 @@ public sealed partial record ClientConfig
     ];
 
     private static readonly string[] RequiredPanelFields = ["name", "title", "collectScript", "prompt", "outputFile"];
-    private static readonly string[] RequiredActionFields = ["surface", "name", "label", "startScript", "stopScript"];
+    private static readonly string[] RequiredActionFields = ["name", "label", "startScript", "stopScript"];
     private static readonly string[] RiskFields = ["low", "medium", "high"];
 
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
@@ -246,17 +253,23 @@ public sealed partial record ClientConfig
     /// <summary>Splits a ticket id such as <c>group/repo#3</c> at its last <c>#</c> into the project's display name and the number. An id without a project path keeps its whole text as the number.</summary>
     public TicketProject DescribeTicket(string ticketId)
     {
-        ArgumentNullException.ThrowIfNull(ticketId);
-        int separator = ticketId.LastIndexOf(ProjectNumberSeparator);
-        if (separator <= 0 || separator == ticketId.Length - 1)
+        if (ProjectPathOf(ticketId) is not { } path)
         {
             return new TicketProject(null, ticketId);
         }
 
-        string path = ticketId[..separator];
         string name = ProjectNames.TryGetValue(path, out string? configured) ? configured : path[(path.LastIndexOf(ProjectPathSeparator) + 1)..];
 
-        return new TicketProject(name, ticketId[(separator + 1)..]);
+        return new TicketProject(name, ticketId[(path.Length + 1)..]);
+    }
+
+    /// <summary>Returns the project path of a ticket id such as <c>group/repo#3</c>: the text before its last <c>#</c>. An id without a project path or without a number returns null.</summary>
+    public static string? ProjectPathOf(string ticketId)
+    {
+        ArgumentNullException.ThrowIfNull(ticketId);
+        int separator = ticketId.LastIndexOf(ProjectNumberSeparator);
+
+        return separator <= 0 || separator == ticketId.Length - 1 ? null : ticketId[..separator];
     }
 
     private static JsonObject ParseRoot(string file)
@@ -298,6 +311,26 @@ public sealed partial record ClientConfig
 
         ValidateItems(root, "panels", RequiredPanelFields);
         ValidateItems(root, "jobActions", RequiredActionFields);
+        ValidateActionProjects(root);
+    }
+
+    private static void ValidateActionProjects(JsonObject root)
+    {
+        JsonArray actions = root["jobActions"] as JsonArray ?? [];
+        for (int i = 0; i < actions.Count; i++)
+        {
+            if (!actions[i]!.AsObject().TryGetPropertyValue("projects", out JsonNode? projects))
+            {
+                continue;
+            }
+
+            bool valid = projects is JsonArray { Count: > 0 } paths
+                && paths.All(path => path is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text));
+            if (!valid)
+            {
+                throw new ClientConfigException($"Client config field 'jobActions[{i}].projects' must be a list of project paths that is not empty.");
+            }
+        }
     }
 
     private static void ValidateRoles(JsonObject root)

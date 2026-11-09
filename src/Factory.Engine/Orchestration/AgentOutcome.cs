@@ -83,14 +83,6 @@ public static partial class AgentOutcome
             Security: !AreSurfacesReadable(surfaces) || surfaces.Contains(SecuritySurface, StringComparer.OrdinalIgnoreCase));
     }
 
-    /// <summary>Returns the surfaces on the spec's rating line, in lower case. An absent line gives none.</summary>
-    public static IReadOnlyList<string> ParseSurfaces(string text)
-    {
-        return SurfacesLine().Match(text) is { Success: true } match
-            ? [.. match.Groups[1].Value.Split(',', StringSplitOptions.TrimEntries).Select(surface => surface.ToLowerInvariant())]
-            : [];
-    }
-
     public static BuildOutcome ParseBuild(string text)
     {
         string lastLine = text.Split('\n').Select(line => line.Trim()).LastOrDefault(line => line.Length > 0) ?? string.Empty;

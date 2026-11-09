@@ -549,7 +549,7 @@ function waitsForAnswer(job) {
 }
 
 function waitsForMerge(job) {
-  return !job.isRejected && !job.parkedFor && job.station === 'Deliver' && Boolean(job.changeUrl) && !job.isDeliveryPending;
+  return !job.isRejected && !job.parkedFor && job.station === 'Deliver' && Boolean(job.changeUrl) && !job.isDeliveryPending && !job.mergeSentAt;
 }
 
 /** An agent or a client script works on the job at this moment: an agent station, a delivery with its gate, or the findings run after a merge. */
@@ -643,6 +643,7 @@ function stationCard(job) {
   card.append(ticketTag(job), jobTitle(job), job.station === 'You' ? proofSlot(job) : progressBar(job));
   if (isAtWork(job)) card.append(element('p', 'working-label', 'Agent at work'));
   if (waitsForMerge(job)) card.append(element('p', 'card-waits', 'Waits for your merge'));
+  if (job.mergeSentAt) card.append(element('p', 'card-kind', 'Merged. Waiting for the code host to confirm.'));
   if (job.isDeliveryPending) card.append(element('p', isWorking(job) ? 'working-label' : 'card-kind', 'Delivering'));
   if (job.targetMoved) card.append(element('p', 'card-alert', 'Target branch moved'));
   if (job.reason) card.append(element('p', 'card-note', clientWords(job.reason)));

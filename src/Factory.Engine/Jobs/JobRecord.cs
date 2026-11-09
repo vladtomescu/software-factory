@@ -62,6 +62,9 @@ public sealed record JobRecord
     /// <summary>The next step the client's deliver script returned for the open change, otherwise null.</summary>
     public string? ChangeNextStep { get; init; }
 
+    /// <summary>When his Merge click ran the client's merge script with success, otherwise null. The job waits for the code host to confirm the merge, so Merge, Send back and job actions wait. The next move of the change clears it.</summary>
+    public DateTimeOffset? MergeSentAt { get; init; }
+
     /// <summary>True once the client's release script says the merged change reached a release. The job then leaves the board, and its folder stays.</summary>
     public bool IsReleased { get; init; }
 }

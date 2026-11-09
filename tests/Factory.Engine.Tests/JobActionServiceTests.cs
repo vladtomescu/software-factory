@@ -57,7 +57,8 @@ public sealed class JobActionServiceTests : IDisposable
     private const string DeliveryText = """{"commitMessage":"fix: x","changeTitle":"Fix x","changeDescription":"It fixes x."}""";
 
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(60);
-    private static readonly JobActionConfig Sandbox = new("ui", "sandbox", "Open sandbox", "start.ps1", "stop.ps1");
+    private const string WebAppTicket = "team/web-app#1";
+    private static readonly JobActionConfig Sandbox = new("sandbox", "Open sandbox", "start.ps1", "stop.ps1", ["team/web-app"]);
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "factory-actions-" + Guid.NewGuid().ToString("N"));
     private readonly JobStore _store;
@@ -212,17 +213,30 @@ public sealed class JobActionServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData("SURFACES: security")]
-    [InlineData("SURFACES: none")]
-    [InlineData("no rating line")]
-    public async Task StartAsync_ParkedAndSpecLacksTheSurface_IsRefused(string specLine)
+    [InlineData("team/other#1")]
+    [InlineData("team/web-app.ui#1")]
+    [InlineData("job-1")]
+    public async Task StartAsync_ParkedAndProjectNotOffered_IsRefused(string ticketId)
     {
-        AddJob(Station.Build, job => job with { ParkedFor = ParkReason.Question, WorktreeFolder = "worktree" }, specLine);
+        AddJob(Station.Build, job => job with { ParkedFor = ParkReason.Question, WorktreeFolder = "worktree" }, ticketId);
 
         await Assert.ThrowsAsync<JobActionRefusedException>(() => _service.StartAsync(JobId, Sandbox).WaitAsync(Bound));
 
         Assert.Empty(_calls);
         Assert.Empty(_service.ForJob(_store.Load(JobId)!));
+    }
+
+    [Fact]
+    public async Task StartAsync_ActionWithoutProjects_RunsOnAJobOfAnyProject()
+    {
+        JobActionConfig everywhere = Sandbox with { Projects = null };
+        JobActionService service = new(new ClientConfig { JobActions = [everywhere] }, _store, RunScript, TimeSpan.FromHours(1), _ => false);
+        AddJob(Station.You, ticketId: "job-1");
+
+        Assert.False(Assert.Single(service.ForJob(_store.Load(JobId)!)).IsRunning);
+        await service.StartAsync(JobId, everywhere).WaitAsync(Bound);
+
+        Assert.Equal(["start"], _calls);
     }
 
     [Fact]
@@ -237,12 +251,12 @@ public sealed class JobActionServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData("SURFACES: security")]
-    [InlineData("SURFACES: none")]
-    [InlineData("no rating line")]
-    public async Task StartAsync_SpecLacksTheSurface_IsRefused(string specLine)
+    [InlineData("team/other#1")]
+    [InlineData("team/web-app.ui#1")]
+    [InlineData("job-1")]
+    public async Task StartAsync_ProjectNotOffered_IsRefused(string ticketId)
     {
-        AddJob(Station.You, specLine: specLine);
+        AddJob(Station.You, ticketId: ticketId);
 
         await Assert.ThrowsAsync<JobActionRefusedException>(() => _service.StartAsync(JobId, Sandbox).WaitAsync(Bound));
 
@@ -930,12 +944,13 @@ public sealed class JobActionServiceTests : IDisposable
         return _results.TryDequeue(out ScriptResult? result) ? result : Script(0);
     }
 
-    private void AddJob(Station station, Func<JobRecord, JobRecord>? change = null, string specLine = "SURFACES: ui, security")
+    /// <summary>The spec names no ui surface, because the surfaces no longer decide which jobs offer an action.</summary>
+    private void AddJob(Station station, Func<JobRecord, JobRecord>? change = null, string ticketId = WebAppTicket)
     {
-        JobRecord job = new() { Id = JobId, TicketId = JobId, TicketUrl = "https://tracker.test/1", Station = station };
+        JobRecord job = new() { Id = JobId, TicketId = ticketId, TicketUrl = "https://tracker.test/1", Station = station };
         _store.SaveTicket(JobId, $"{JobId}: Title");
         _store.Save(change?.Invoke(job) ?? job);
-        File.WriteAllText(Path.Combine(_store.GetJobFolder(JobId), "spec.md"), $"# Spec\n\n## Rating\nRISK: low\n{specLine}\n\nREADY\n");
+        File.WriteAllText(Path.Combine(_store.GetJobFolder(JobId), "spec.md"), "# Spec\n\n## Rating\nRISK: low\nSURFACES: security\n\nREADY\n");
     }
 
     private bool MarkerExists()

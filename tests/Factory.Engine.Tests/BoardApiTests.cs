@@ -163,7 +163,6 @@ public sealed class EngineArgumentsTests
 public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
 {
     private const string DeliveryText = """{"commitMessage":"fix: change it","changeTitle":"Change it","changeDescription":"It changes it."}""";
-    private const string UiSpec = "# Spec\n\n## Rating\nRISK: low\nSURFACES: ui\n\nREADY\n";
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(60);
     private static readonly byte[] PngFile = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02];
 
@@ -644,15 +643,21 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
-    public async Task Merge_JobWaitsForMerge_RunsTheMergeScriptAndLeavesTheMoveToThePoll()
+    public async Task Merge_JobWaitsForMerge_RunsTheMergeScriptAndMarksTheMergeSent()
     {
         string folder = AddJob("merge-1", Station.Deliver, job => job with { ChangeUrl = "https://code.test/change/m1", ChangeNextStep = "merge m1" });
 
         HttpResponseMessage response = await _client.PostAsync("/api/jobs/merge-1/merge", null);
+        HttpResponseMessage second = await _client.PostAsync("/api/jobs/merge-1/merge", null);
+        JsonElement card = (await GetJsonAsync("/api/state")).GetProperty("jobs").EnumerateArray().Single(job => job.GetProperty("id").GetString() == "merge-1");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("Deliver", (await ReadJsonAsync(response)).GetProperty("station").GetString());
         Assert.True(File.Exists(Path.Combine(folder, "merged.txt")));
+        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+        Assert.Contains("The merge already went through", (await ReadJsonAsync(second)).GetProperty("error").GetString());
+        Assert.Equal(JsonValueKind.String, card.GetProperty("mergeSentAt").ValueKind);
+        Assert.False(card.GetProperty("waitsOnReader").GetBoolean());
     }
 
     [Fact]
@@ -718,7 +723,6 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     public async Task JobAction_ConfiguredName_RunsClientScriptForTheJob()
     {
         string folder = AddJob("action-1", Station.You);
-        File.WriteAllText(Path.Combine(folder, "spec.md"), UiSpec);
 
         HttpResponseMessage started = await _client.PostAsync("/api/jobs/action-1/action/sandbox", null);
         JsonElement running = (await GetJsonAsync("/api/jobs/action-1")).GetProperty("actions")[0];
@@ -742,7 +746,6 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     public async Task JobAction_ParkedJob_StartsAndShowsAsRunning()
     {
         string folder = AddJob("action-parked", Station.Deliver, job => job with { ParkedFor = ParkReason.Environment, WorktreeFolder = "worktree" });
-        File.WriteAllText(Path.Combine(folder, "spec.md"), UiSpec);
 
         JsonElement offered = (await GetJsonAsync("/api/jobs/action-parked")).GetProperty("actions")[0];
         HttpResponseMessage started = await _client.PostAsync("/api/jobs/action-parked/action/sandbox", null);
@@ -784,8 +787,7 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     [Fact]
     public async Task TryAgain_JobActionRuns_IsRefusedAndTheJobStaysParked()
     {
-        string folder = AddJob("try-again-4", Station.Deliver, job => job with { ParkedFor = ParkReason.Environment, WorktreeFolder = "worktree" });
-        File.WriteAllText(Path.Combine(folder, "spec.md"), UiSpec);
+        AddJob("try-again-4", Station.Deliver, job => job with { ParkedFor = ParkReason.Environment, WorktreeFolder = "worktree" });
 
         HttpResponseMessage started = await _client.PostAsync("/api/jobs/try-again-4/action/sandbox", null);
         HttpResponseMessage refused = await _client.PostAsync("/api/jobs/try-again-4/try-again", null);
@@ -812,21 +814,15 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
-    public async Task JobAction_NotAtYouOrNoSurface_ReturnsConflict()
+    public async Task JobAction_NotAtYou_ReturnsConflict()
     {
-        string building = AddJob("action-2", Station.Build);
-        File.WriteAllText(Path.Combine(building, "spec.md"), UiSpec);
-        AddJob("action-3", Station.You);
+        AddJob("action-2", Station.Build);
 
         HttpResponseMessage notAtYou = await _client.PostAsync("/api/jobs/action-2/action/sandbox", null);
-        HttpResponseMessage noSurface = await _client.PostAsync("/api/jobs/action-3/action/sandbox", null);
 
         Assert.Equal(HttpStatusCode.Conflict, notAtYou.StatusCode);
         Assert.Contains("waits neither at You", (await ReadJsonAsync(notAtYou)).GetProperty("error").GetString());
-        Assert.Equal(HttpStatusCode.Conflict, noSurface.StatusCode);
-        Assert.Contains("surface", (await ReadJsonAsync(noSurface)).GetProperty("error").GetString());
         Assert.Empty((await GetJsonAsync("/api/jobs/action-2")).GetProperty("actions").EnumerateArray());
-        Assert.Empty((await GetJsonAsync("/api/jobs/action-3")).GetProperty("actions").EnumerateArray());
     }
 
     [Fact]
@@ -929,7 +925,6 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
         engine.Store.SaveTicket(JobId, $"{JobId}: Title");
         engine.Store.Save(new JobRecord { Id = JobId, TicketId = JobId, TicketUrl = "https://tracker.test/" + JobId, Station = Station.You });
         string folder = engine.Store.GetJobFolder(JobId);
-        File.WriteAllText(Path.Combine(folder, "spec.md"), UiSpec);
         HttpResponseMessage started = await client.PostAsync($"/api/jobs/{JobId}/action/sandbox", null);
         Assert.Equal(HttpStatusCode.OK, started.StatusCode);
         Assert.True(File.Exists(Path.Combine(folder, "action-sandbox.json")));

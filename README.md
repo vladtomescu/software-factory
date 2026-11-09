@@ -59,7 +59,7 @@ Optional fields:
 - `mcpConfigs`: a role to an MCP config file, relative to the client folder and inside `rootFolder`.
 - `settingsFiles`: a role to a Claude settings file, with the same path rules.
 - `panels`: board panels. Each has `name`, `title`, `collectScript`, `prompt` and `outputFile`. `outputFile` must hold `{date}`. Optional: `model` and `timeLimitMinutes`.
-- `jobActions`: buttons per surface with `surface`, `name`, `label`, `startScript` and `stopScript`.
+- `jobActions`: job buttons with `name`, `label`, `startScript` and `stopScript`. An optional `projects` list of ticket project paths limits a button to those projects' jobs.
 - `denyRules`, `testingLevels`, `scriptTimeLimitMinutes`.
 
 ### Script contract

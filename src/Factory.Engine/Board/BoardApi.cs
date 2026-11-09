@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Factory.Engine.Board;
 
-/// <summary>A job as the board's card shows it. <see cref="WaitsOnReader"/> is true while the job needs his action: an answer, a command result, a login, a merge or his decision at You. A held job waits on nobody. <see cref="IsWrappingUp"/> is true while a merged job still owes its findings run or its cleanup. A job with <see cref="IsReleased"/> stays off the board's state, and only its own page shows it. <see cref="Project"/> and <see cref="Number"/> come from <see cref="ClientConfig.DescribeTicket"/>.</summary>
+/// <summary>A job as the board's card shows it. <see cref="WaitsOnReader"/> is true while the job needs his action: an answer, a command result, a login, a merge or his decision at You. A held job waits on nobody. <see cref="MergeSentAt"/> is set while a merge he sent waits for the code host. <see cref="IsWrappingUp"/> is true while a merged job still owes its findings run or its cleanup. A job with <see cref="IsReleased"/> stays off the board's state, and only its own page shows it. <see cref="Project"/> and <see cref="Number"/> come from <see cref="ClientConfig.DescribeTicket"/>.</summary>
 public sealed record JobCard(
     string Id,
     string TicketId,
@@ -24,6 +24,7 @@ public sealed record JobCard(
     bool IsDeliveryPending,
     string? ChangeUrl,
     string? ChangeNextStep,
+    DateTimeOffset? MergeSentAt,
     bool TargetMoved,
     string? Problem,
     string? Fault,
@@ -65,7 +66,7 @@ public sealed record PanelSummary(string Name, string Title, bool IsRunning, str
 /// <summary>One panel's own page: its status, the record of its last run and the text of its newest file. <see cref="Text"/> is null while no file exists.</summary>
 public sealed record PanelView(string Name, string Title, bool IsRunning, string? FileDate, bool IsToday, string? Text, string? Problem, RunOutcome? Pause, PanelRunRecord? LastRun);
 
-public sealed record JobActionSummary(string Surface, string Name, string Label);
+public sealed record JobActionSummary(string Name, string Label);
 
 /// <summary>What a client's job action script did. <see cref="Output"/> is its JSON, or null when it printed none.</summary>
 public sealed record ActionOutcome(ScriptOutcome Outcome, JsonElement? Output, string Error);
@@ -170,7 +171,7 @@ public static class BoardApi
             jobs,
             pending,
             [.. config.Panels.Select(panel => Summarize(panel, panels))],
-            [.. config.JobActions.Select(action => new JobActionSummary(action.Surface, action.Name, action.Label))],
+            [.. config.JobActions.Select(action => new JobActionSummary(action.Name, action.Label))],
             factory.Queue.LastPollError,
             factory.LastLoopError,
             config.BoardTitle,
@@ -416,6 +417,7 @@ public static class BoardApi
             job.IsDeliveryPending,
             job.ChangeUrl,
             job.ChangeNextStep,
+            job.MergeSentAt,
             factory.Delivery.IsTargetMoved(job.Id),
             factory.Delivery.JobProblems.GetValueOrDefault(job.Id) ?? factory.Actions.Problems.GetValueOrDefault(job.Id) ?? factory.Releases.Problems.GetValueOrDefault(job.Id),
             factory.JobFaults.TryGetValue(job.Id, out JobFault? fault) ? fault.Message : null,

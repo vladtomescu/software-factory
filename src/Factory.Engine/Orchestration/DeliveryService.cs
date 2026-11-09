@@ -38,6 +38,9 @@ public sealed class DeliveryService
     private const string OpenState = "open";
     private const int BytesPerMegabyte = 1024 * 1024;
 
+    /// <summary>How long a job with a merge sent waits for the code host to show the change merged, before it waits for his merge again.</summary>
+    private static readonly TimeSpan MergeConfirmLimit = TimeSpan.FromHours(1);
+
     /// <summary>What a restarted job keeps. Everything else belongs to the earlier attempt.</summary>
     private static readonly string[] FilesKeptOnRetry = [JobStore.JobFileName, JobStore.TicketFileName, StationRunner.RunsFileName];
 
@@ -139,7 +142,7 @@ public sealed class DeliveryService
     /// <param name="feedback">His text. It may stay blank when images come with it.</param>
     /// <param name="images">The content of each image he pasted.</param>
     /// <exception cref="IllegalJobMoveException">The job waits neither at You nor at Deliver with no delivery to run.</exception>
-    /// <exception cref="JobActionRefusedException">An image is no PNG or JPEG file, or the images break a limit. Nothing is stored, and the job stays where it is.</exception>
+    /// <exception cref="JobActionRefusedException">An image is no PNG or JPEG file, the images break a limit, or his merge already went through. Nothing is stored, and the job stays where it is.</exception>
     public JobRecord Feedback(string jobId, string? feedback, IReadOnlyList<byte[]>? images = null)
     {
         images ??= [];
@@ -151,7 +154,9 @@ public sealed class DeliveryService
         string[] extensions = CheckImages(images);
         lock (_moveLock)
         {
-            JobRecord moved = _machine.Apply(LoadJob(jobId), new JobMove.Feedback());
+            JobRecord job = LoadJob(jobId);
+            RefuseWhileMergeSent(job);
+            JobRecord moved = _machine.Apply(job, new JobMove.Feedback());
             string jobFolder = _store.GetJobFolder(jobId);
             List<string> imagePaths = StoreImages(jobFolder, images, extensions);
             File.AppendAllText(Path.Combine(jobFolder, FeedbackFileName), FormatFeedback(feedback, imagePaths), new UTF8Encoding(false));
@@ -248,6 +253,15 @@ public sealed class DeliveryService
         }
     }
 
+    /// <summary>A merge that went through waits for the code host, so Merge and Send back would act on a change that is gone.</summary>
+    private static void RefuseWhileMergeSent(JobRecord job)
+    {
+        if (job.MergeSentAt is not null)
+        {
+            throw new JobActionRefusedException("The merge already went through. The board moves the job when the code host confirms.");
+        }
+    }
+
     /// <summary>Takes his Resume: the held job waits at You again.</summary>
     /// <exception cref="IllegalJobMoveException">The job is not held.</exception>
     public JobRecord Resume(string jobId)
@@ -262,19 +276,19 @@ public sealed class DeliveryService
         return Move(jobId, new JobMove.Resync());
     }
 
-    /// <summary>Tells whether the job's open change waits for his merge: it stands at Deliver with a next step, and no delivery is pending.</summary>
+    /// <summary>Tells whether the job's open change waits for his merge: it stands at Deliver with a next step, no delivery is pending, and no merge was sent.</summary>
     public static bool WaitsForMerge(JobRecord job)
     {
         ArgumentNullException.ThrowIfNull(job);
 
-        return job is { Station: Station.Deliver, ParkedFor: null, IsRejected: false, IsDeliveryPending: false, ChangeUrl: not null, ChangeNextStep: not null };
+        return job is { Station: Station.Deliver, ParkedFor: null, IsRejected: false, IsDeliveryPending: false, ChangeUrl: not null, ChangeNextStep: not null, MergeSentAt: null };
     }
 
-    /// <summary>Takes his Merge click: the job's running actions stop, then the client's merge script runs the merge command of the job's open change. The job stays where it stands, and the next poll of the change state moves it.</summary>
+    /// <summary>Takes his Merge click: the job's running actions stop, then the client's merge script runs the merge command of the job's open change. A merge that went through marks the job, and the change state is read at once. The job moves to Merged when the code host confirms, at once or at a later poll.</summary>
     /// <param name="jobId">The job.</param>
     /// <param name="merge">Calls the client's merge script. Pass <c>ClientScripts.MergeAsync</c>.</param>
     /// <param name="cancellationToken">Ends the script.</param>
-    /// <exception cref="JobActionRefusedException">The job does not wait for his merge, another step holds it, or the script refused or failed. The message says why.</exception>
+    /// <exception cref="JobActionRefusedException">The job does not wait for his merge, the merge already went through, another step holds it, or the script refused or failed. The message says why.</exception>
     public async Task<JobRecord> MergeAsync(string jobId, Func<string, CancellationToken, Task<ScriptResult>> merge, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(merge);
@@ -286,6 +300,7 @@ public sealed class DeliveryService
         try
         {
             JobRecord job = LoadJob(jobId);
+            RefuseWhileMergeSent(job);
             if (!WaitsForMerge(job))
             {
                 throw new JobActionRefusedException($"Job {jobId} does not wait for a merge, so Merge does nothing.");
@@ -299,7 +314,17 @@ public sealed class DeliveryService
                 throw new JobActionRefusedException($"The merge did not happen. The merge script ended with exit code {result.ExitCode}: {result.Stderr.Trim()}");
             }
 
-            return job;
+            JobRecord marked = Move(jobId, new JobMove.MergeSent(DateTimeOffset.UtcNow));
+            try
+            {
+                await ReadChangeAsync(marked, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _jobProblems[jobId] = ex.Message;
+            }
+
+            return LoadJob(jobId);
         }
         finally
         {
@@ -425,11 +450,14 @@ public sealed class DeliveryService
         ApplyChangeState(job, reading.State);
     }
 
+    /// <summary>A change still open long after his merge lost the merge in the code host, for example a failed pipeline under auto-merge, so the job waits for his merge again.</summary>
     private JobRecord ApplyChangeState(JobRecord job, string state)
     {
         if (state == OpenState)
         {
-            return job;
+            return job.MergeSentAt + MergeConfirmLimit < DateTimeOffset.UtcNow
+                ? Move(job.Id, new JobMove.MergeUnconfirmed($"The code host still shows the change open {MergeConfirmLimit.TotalMinutes:0} minutes after Merge. Check it, then Merge again."))
+                : job;
         }
 
         _targetMoved.TryRemove(job.Id, out _);

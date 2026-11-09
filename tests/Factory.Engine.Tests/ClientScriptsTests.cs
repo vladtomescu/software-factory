@@ -82,7 +82,44 @@ public sealed class ClientScriptsTests : IDisposable
         Assert.Equal("main", config.RepoTargets["app"]);
         Assert.Equal(new DisplayNames("ticket", "change"), config.DisplayNames);
         Assert.Equal(new PanelConfig("brief", "Brief", "panels/collect.ps1", "prompts/brief.md", "out/brief-{date}.md"), Assert.Single(config.Panels));
-        Assert.Equal(new JobActionConfig("ui", "sandbox", "Open sandbox", "actions/start.ps1", "actions/stop.ps1"), Assert.Single(config.JobActions));
+        Assert.Equal(new JobActionConfig("sandbox", "Open sandbox", "actions/start.ps1", "actions/stop.ps1"), Assert.Single(config.JobActions));
+    }
+
+    [Fact]
+    public void Load_ActionWithProjects_OffersItOnlyForThoseProjects()
+    {
+        EditConfig(root => root["jobActions"]![0]!.AsObject()["projects"] = new JsonArray("team/web-app"));
+
+        JobActionConfig action = Assert.Single(ClientConfig.Load(_clientFolder).JobActions);
+
+        Assert.Equal(["team/web-app"], action.Projects);
+        Assert.True(action.IsOfferedFor("team/web-app#3"));
+        Assert.True(action.IsOfferedFor("Team/Web-App#3"));
+        Assert.False(action.IsOfferedFor("team/web-app.ui#3"));
+        Assert.False(action.IsOfferedFor("team/web-app"));
+        Assert.False(action.IsOfferedFor("web-app#3"));
+    }
+
+    [Fact]
+    public void Load_ActionWithoutProjects_IsOfferedForEveryJob()
+    {
+        JobActionConfig action = Assert.Single(ClientConfig.Load(_clientFolder).JobActions);
+
+        Assert.True(action.IsOfferedFor("team/web-app#3"));
+        Assert.True(action.IsOfferedFor("job-1"));
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("\"team/web-app\"")]
+    [InlineData("[\" \"]")]
+    public void Load_ActionProjectsNotAListOfPaths_NamesTheField(string projects)
+    {
+        EditConfig(root => root["jobActions"]![0]!.AsObject()["projects"] = JsonNode.Parse(projects));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'jobActions[0].projects'", ex.Message);
     }
 
     [Fact]

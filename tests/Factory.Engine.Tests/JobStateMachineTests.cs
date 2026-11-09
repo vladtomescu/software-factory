@@ -32,6 +32,7 @@ public class JobStateMachineTests
         ["Deliver"] = BuiltJob with { Station = Station.Deliver },
         ["DeliverOpenChange"] = BuiltJob with { Station = Station.Deliver, ChangeUrl = "https://host.test/change/1", ChangeNextStep = "Merge it" },
         ["DeliverOpenChange/Environment"] = BuiltJob with { Station = Station.Deliver, ChangeUrl = "https://host.test/change/1", ChangeNextStep = "Merge it", ParkedFor = ParkReason.Environment },
+        ["DeliverMergeSent"] = BuiltJob with { Station = Station.Deliver, ChangeUrl = "https://host.test/change/1", ChangeNextStep = "Merge it", MergeSentAt = DateTimeOffset.UnixEpoch },
         ["Merged"] = BuiltJob with { Station = Station.Merged },
         ["Rejected"] = BuiltJob with { Station = Station.You, IsRejected = true },
         ["Queue/Blocker"] = NewJob with { ParkedFor = ParkReason.Blocker },
@@ -77,6 +78,8 @@ public class JobStateMachineTests
         ["Retry"] = new JobMove.Retry(),
         ["Resync"] = new JobMove.Resync(),
         ["ChangeOpened"] = new JobMove.ChangeOpened("https://host.test/change/1", "Merge it"),
+        ["MergeSent"] = new JobMove.MergeSent(DateTimeOffset.UnixEpoch),
+        ["MergeUnconfirmed"] = new JobMove.MergeUnconfirmed("still open"),
         ["ChangeMerged"] = new JobMove.ChangeMerged(),
         ["ChangeClosed"] = new JobMove.ChangeClosed("closed"),
         ["Released"] = new JobMove.Released(),
@@ -142,6 +145,14 @@ public class JobStateMachineTests
         [("DeliverOpenChange", "ChangeClosed")] = (Station.You, null, false),
         [("DeliverOpenChange", "Resync")] = (Station.Deliver, null, false),
         [("DeliverOpenChange", "Feedback")] = (Station.Build, null, false),
+        [("DeliverOpenChange", "MergeSent")] = (Station.Deliver, null, false),
+
+        [("DeliverMergeSent", "MergeUnconfirmed")] = (Station.Deliver, null, false),
+        [("DeliverMergeSent", "ChangeOpened")] = (Station.Deliver, null, false),
+        [("DeliverMergeSent", "FailRound")] = (Station.Build, null, false),
+        [("DeliverMergeSent", "Park:Environment")] = (Station.Deliver, ParkReason.Environment, false),
+        [("DeliverMergeSent", "ChangeMerged")] = (Station.Merged, null, false),
+        [("DeliverMergeSent", "ChangeClosed")] = (Station.You, null, false),
 
         [("DeliverOpenChange/Environment", "ChangeMerged")] = (Station.Merged, null, false),
         [("DeliverOpenChange/Environment", "ChangeClosed")] = (Station.You, null, false),
@@ -315,6 +326,17 @@ public class JobStateMachineTests
         JobRecord moved = _machine.Apply(States["YouOpenChangeHeld"], Moves[move]);
 
         Assert.False(moved.IsOnHold);
+    }
+
+    [Theory]
+    [InlineData("ChangeMerged")]
+    [InlineData("ChangeClosed")]
+    [InlineData("MergeUnconfirmed")]
+    public void Apply_ChangeMovesAfterMergeSent_ClearsTheMark(string move)
+    {
+        JobRecord moved = _machine.Apply(States["DeliverMergeSent"], Moves[move]);
+
+        Assert.Null(moved.MergeSentAt);
     }
 
     [Fact]

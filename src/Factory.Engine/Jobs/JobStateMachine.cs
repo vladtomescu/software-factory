@@ -43,6 +43,12 @@ public abstract record JobMove
     /// <summary>The deliver script opened or updated the change.</summary>
     public sealed record ChangeOpened(string Url, string NextStep) : JobMove;
 
+    /// <summary>The client's merge script ran his merge. The job waits for the code host to confirm it.</summary>
+    public sealed record MergeSent(DateTimeOffset At) : JobMove;
+
+    /// <summary>The code host still shows the change open long after his merge, so the job waits for his merge again.</summary>
+    public sealed record MergeUnconfirmed(string Reason) : JobMove;
+
     public sealed record ChangeMerged : JobMove;
 
     public sealed record ChangeClosed(string Reason) : JobMove;
@@ -104,10 +110,12 @@ public sealed class JobStateMachine
             JobMove.Hold when IsActiveAt(job, Station.You) => job with { IsOnHold = true },
             JobMove.Resume when job.IsOnHold => job with { IsOnHold = false },
             JobMove.Retry when job.IsRejected => Restart(job),
-            JobMove.Resync when IsActiveAt(job, Station.Deliver) && job.ChangeUrl is not null && !job.IsDeliveryPending => job with { IsDeliveryPending = true, Reason = null },
+            JobMove.Resync when IsDelivered(job) && job.ChangeUrl is not null => job with { IsDeliveryPending = true, Reason = null },
             JobMove.ChangeOpened opened when IsActiveAt(job, Station.Deliver) => job with { ChangeUrl = opened.Url, ChangeNextStep = opened.NextStep, IsDeliveryPending = false, Reason = null },
-            JobMove.ChangeMerged when HasOpenChange(job) => Enter(job, Station.Merged) with { ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false, IsOnHold = false },
-            JobMove.ChangeClosed closed when HasOpenChange(job) => job with { Station = Station.You, ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false, IsOnHold = false, Reason = closed.Reason, ChangeUrl = null, ChangeNextStep = null },
+            JobMove.MergeSent sent when IsDelivered(job) && job is { ChangeUrl: not null, ChangeNextStep: not null } => job with { MergeSentAt = sent.At, Reason = null },
+            JobMove.MergeUnconfirmed unconfirmed when job is { Station: Station.Deliver, MergeSentAt: not null } => job with { MergeSentAt = null, Reason = unconfirmed.Reason },
+            JobMove.ChangeMerged when HasOpenChange(job) => Enter(job, Station.Merged) with { ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false, IsOnHold = false, MergeSentAt = null },
+            JobMove.ChangeClosed closed when HasOpenChange(job) => job with { Station = Station.You, ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false, IsOnHold = false, Reason = closed.Reason, ChangeUrl = null, ChangeNextStep = null, MergeSentAt = null },
             JobMove.Released when job is { Station: Station.Merged, IsReleased: false } => job with { IsReleased = true },
             JobMove.Park park when CanPark(job, park.For) => job with { ParkedFor = park.For, Reason = park.Reason, IsLoginFailure = park.IsLoginFailure, OpenBlockers = park.OpenBlockers ?? [] },
             JobMove.BlockersDone when job.ParkedFor is ParkReason.Blocker => Unpark(job),
@@ -184,10 +192,10 @@ public sealed class JobStateMachine
         return IsActive(job) && job.Station == station;
     }
 
-    /// <summary>Tells whether the job waits at Deliver with no delivery to run, so he can test its change or send it back.</summary>
+    /// <summary>Tells whether the job waits at Deliver with no delivery to run and no merge sent, so he can test its change or send it back.</summary>
     public static bool IsDelivered(JobRecord job)
     {
-        return IsActiveAt(job, Station.Deliver) && !job.IsDeliveryPending;
+        return IsActiveAt(job, Station.Deliver) && !job.IsDeliveryPending && job.MergeSentAt is null;
     }
 
     private static bool CanPark(JobRecord job, ParkReason reason)

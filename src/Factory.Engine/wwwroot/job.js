@@ -30,7 +30,6 @@
   const { element, post, clientWords, capitalize, isWebAddress, waitsOnReader, waitsForMerge, isWorking } = window.board;
 
   const drafts = new Map();
-  const mergedJobs = new Set();
   const imageDrafts = new Map();
   const openState = readOpenState();
   const fileTexts = new Map();
@@ -568,9 +567,9 @@
     }
   }
 
-  function signInLink(address) {
+  function addressLink(label, address) {
     const link = externalLink(address, '', 'sign-in');
-    link.append(element('strong', '', 'Sign in'), element('code', '', address.replace(WEB_SCHEME, '')));
+    link.append(element('strong', '', label), element('code', '', address.replace(WEB_SCHEME, '')));
     return link;
   }
 
@@ -585,7 +584,7 @@
     return row;
   }
 
-  /** A check script may print signIn, warning, note and pages[{route, url, look}]. Those come first, in that order, and every other field waits in a small closed part. Output of any other shape shows as it came. */
+  /** A check script may print open{label, url}, signIn, warning, note and pages[{route, url, look}]. Those come first, in that order, and every other field waits in a small closed part. Output of any other shape shows as it came. */
   function checkOutput(jobId, action) {
     const output = action.output;
     if (output === null || output === undefined) return [];
@@ -593,8 +592,12 @@
 
     const nodes = [];
     const rest = { ...output };
+    if (isWebAddress(output.open?.url)) {
+      nodes.push(addressLink(String(output.open.label || 'Open'), output.open.url));
+      delete rest.open;
+    }
     if (isWebAddress(output.signIn)) {
-      nodes.push(signInLink(output.signIn));
+      nodes.push(addressLink('Sign in', output.signIn));
       delete rest.signIn;
     }
     if (typeof output.warning === 'string' && output.warning) {
@@ -757,29 +760,24 @@
     return nodes;
   }
 
-  /** His Merge click runs the command below through the client's merge script. A refusal shows in the box, and a merge waits for the engine's next check of the change. */
+  /** His Merge click runs the command below through the client's merge script. A refusal shows in the box. A merge that went through marks the job, and the page then waits for the code host. */
   function mergeNodes(job, isStarting) {
     const { change } = names();
     const merge = button('Merge', `${job.id}:merge`, 'button approve', node => {
       if (window.confirm(`Merge this ${change} now? The engine runs the command below, for this one ${change}.`)) {
-        act(node, async () => {
-          await post(jobPath(job.id, '/merge'));
-          mergedJobs.add(job.id);
-        });
+        act(node, () => post(jobPath(job.id, '/merge')));
       }
     });
-    merge.disabled = mergedJobs.has(job.id) || isStarting;
+    merge.disabled = isStarting;
     const row = element('div', 'decide-row');
     row.append(merge);
-    const text = mergedJobs.has(job.id)
-      ? `The merge went through. The board moves the job when the engine next reads the ${change}.`
-      : 'Merge runs this command for you. You can also copy it and run it yourself.';
-    return [row, note(text)];
+    return [row, note('Merge runs this command for you. You can also copy it and run it yourself.')];
   }
 
-  /** Once no delivery runs, he can test the change and send the job back. The engine offers the actions only then, and a running one shows always. */
+  /** Once no delivery runs, he can test the change and send the job back. The engine offers the actions only then, and a running one shows always. After his merge went through, the page only waits for the code host. */
   function decisionAtDeliver(detail) {
     const job = detail.job;
+    if (job.mergeSentAt) return [note('Merged. Waiting for the code host to confirm.'), ...(job.changeUrl ? [changeLink(job)] : [])];
     const nodes = [];
     const isStarting = isTestingStarting(detail.actions);
     if (job.isDeliveryPending) nodes.push(note('The engine delivers this job now.'));

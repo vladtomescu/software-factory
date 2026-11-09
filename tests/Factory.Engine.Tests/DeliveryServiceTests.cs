@@ -1101,7 +1101,7 @@ public sealed class DeliveryServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task MergeAsync_WaitsForMerge_RunsTheScriptOnceAndLeavesTheMoveToThePoll()
+    public async Task MergeAsync_ChangeStillOpen_RunsTheScriptOnceAndMarksTheMergeSent()
     {
         WithOpenChange();
         List<string> folders = [];
@@ -1115,8 +1115,103 @@ public sealed class DeliveryServiceTests : IDisposable
 
         Assert.Equal([JobFolder], folders);
         Assert.Equal(Station.Deliver, job.Station);
+        Assert.NotNull(job.MergeSentAt);
+        Assert.Equal(job.MergeSentAt, Saved.MergeSentAt);
+        Assert.False(DeliveryService.WaitsForMerge(Saved));
+        Assert.Equal([StateEvent], _events);
+    }
+
+    [Fact]
+    public async Task MergeAsync_ChangeStateSaysMerged_MovesTheJobToMergedAtOnce()
+    {
+        WithOpenChange();
+        _stateResults.Enqueue(ChangeState("merged"));
+
+        JobRecord job = await _service.MergeAsync(JobId, (_, _) => Task.FromResult(Script(0))).WaitAsync(Bound);
+
+        Assert.Equal(Station.Merged, job.Station);
+        Assert.Equal(Station.Merged, Saved.Station);
+        Assert.Null(Saved.MergeSentAt);
+    }
+
+    [Fact]
+    public async Task MergeAsync_ChangeStateFails_KeepsTheMarkAndTheProblem()
+    {
+        WithOpenChange();
+        _stateResults.Enqueue(Script(2, stderr: "host is down"));
+
+        JobRecord job = await _service.MergeAsync(JobId, (_, _) => Task.FromResult(Script(0))).WaitAsync(Bound);
+
+        Assert.Equal(Station.Deliver, job.Station);
+        Assert.NotNull(Saved.MergeSentAt);
+        Assert.True(_service.JobProblems.ContainsKey(JobId));
+    }
+
+    [Fact]
+    public async Task MergeAsync_Twice_RefusesTheSecondAndRunsNoScript()
+    {
+        WithOpenChange();
+        int calls = 0;
+        Task<ScriptResult> Merge(string folder, CancellationToken token)
+        {
+            calls++;
+
+            return Task.FromResult(Script(0));
+        }
+
+        await _service.MergeAsync(JobId, Merge).WaitAsync(Bound);
+        JobActionRefusedException ex = await Assert.ThrowsAsync<JobActionRefusedException>(() => _service.MergeAsync(JobId, Merge).WaitAsync(Bound));
+
+        Assert.Equal("The merge already went through. The board moves the job when the code host confirms.", ex.Message);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task Feedback_MergeSent_IsRefusedAndStoresNothing()
+    {
+        WithOpenChange();
+        await _service.MergeAsync(JobId, (_, _) => Task.FromResult(Script(0))).WaitAsync(Bound);
+
+        JobActionRefusedException ex = Assert.Throws<JobActionRefusedException>(() => _service.Feedback(JobId, "do more"));
+
+        Assert.Contains("The merge already went through", ex.Message);
         Assert.Equal(Station.Deliver, Saved.Station);
-        Assert.Empty(_events);
+        Assert.False(File.Exists(JobFile(DeliveryService.FeedbackFileName)));
+    }
+
+    [Fact]
+    public async Task PollAsync_MergeSentLongAgoAndChangeOpen_WaitsForHisMergeAgain()
+    {
+        _store.Save(WithOpenChange() with { MergeSentAt = DateTimeOffset.UtcNow.AddHours(-2) });
+
+        await Poll();
+
+        Assert.Equal(Station.Deliver, Saved.Station);
+        Assert.Null(Saved.MergeSentAt);
+        Assert.Contains("Merge again", Saved.Reason);
+        Assert.True(DeliveryService.WaitsForMerge(Saved));
+    }
+
+    [Fact]
+    public async Task PollAsync_MergeSentRecentlyAndChangeOpen_KeepsTheMark()
+    {
+        _store.Save(WithOpenChange() with { MergeSentAt = DateTimeOffset.UtcNow });
+
+        await Poll();
+
+        Assert.NotNull(Saved.MergeSentAt);
+    }
+
+    [Fact]
+    public async Task PollAsync_MergeSentAndChangeMerged_MovesToMergedAndClearsTheMark()
+    {
+        _store.Save(WithOpenChange() with { MergeSentAt = DateTimeOffset.UtcNow.AddHours(-2) });
+        _stateResults.Enqueue(ChangeState("merged"));
+
+        await _service.PollAsync(NothingBusy).WaitAsync(Bound);
+
+        Assert.Equal(Station.Merged, Saved.Station);
+        Assert.Null(Saved.MergeSentAt);
     }
 
     [Theory]
@@ -1132,6 +1227,8 @@ public sealed class DeliveryServiceTests : IDisposable
         Assert.Contains("The code host refused: SHA does not match", ex.Message);
         Assert.Contains($"exit code {exitCode}", ex.Message);
         Assert.Equal(ChangeUrl, Saved.ChangeUrl);
+        Assert.Null(Saved.MergeSentAt);
+        Assert.Empty(_events);
     }
 
     [Fact]
