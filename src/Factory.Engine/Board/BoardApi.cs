@@ -45,7 +45,7 @@ public sealed record JobFile(string Name, long Size, DateTime WrittenAt);
 
 public sealed record JobDetail(JobCard Job, IReadOnlyList<JobFile> Files, IReadOnlyList<JobActionView> Actions);
 
-/// <summary>The board's whole state. <see cref="CanMerge"/> is true when the client has a merge script, so the board offers Merge. <see cref="IsQueuePaused"/> is true while he paused the queue. <see cref="PausedRetryMinutes"/> is how often the engine tries a paused job again.</summary>
+/// <summary>The board's whole state. <see cref="UnreadableJobs"/> names each job whose file the engine could not read, so the board shows it as a problem and still shows the other jobs. <see cref="CanMerge"/> is true when the client has a merge script, so the board offers Merge. <see cref="IsQueuePaused"/> is true while he paused the queue. <see cref="PausedRetryMinutes"/> is how often the engine tries a paused job again.</summary>
 public sealed record BoardState(
     DisplayNames DisplayNames,
     int Rounds,
@@ -55,6 +55,7 @@ public sealed record BoardState(
     IReadOnlyList<JobActionSummary> JobActions,
     string? LastPollError,
     string? LastLoopError,
+    IReadOnlyList<UnreadableJob> UnreadableJobs,
     string BoardTitle,
     bool CanMerge,
     bool IsQueuePaused,
@@ -67,6 +68,9 @@ public sealed record PanelSummary(string Name, string Title, bool IsRunning, str
 public sealed record PanelView(string Name, string Title, bool IsRunning, string? FileDate, bool IsToday, string? Text, string? Problem, RunOutcome? Pause, PanelRunRecord? LastRun);
 
 public sealed record JobActionSummary(string Name, string Label);
+
+/// <summary>A job whose <c>job.json</c> the engine could not read, with the reason.</summary>
+public sealed record UnreadableJob(string Id, string Problem);
 
 /// <summary>What a client's job action script did. <see cref="Output"/> is its JSON, or null when it printed none.</summary>
 public sealed record ActionOutcome(ScriptOutcome Outcome, JsonElement? Output, string Error);
@@ -174,6 +178,7 @@ public static class BoardApi
             [.. config.JobActions.Select(action => new JobActionSummary(action.Name, action.Label))],
             factory.Queue.LastPollError,
             factory.LastLoopError,
+            [.. factory.Store.UnreadableJobs.Select(entry => new UnreadableJob(entry.Key, entry.Value))],
             config.BoardTitle,
             config.MergeScript is not null,
             factory.Queue.IsPaused,

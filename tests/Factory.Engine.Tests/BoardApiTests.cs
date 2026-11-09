@@ -193,6 +193,30 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
+    public async Task GetState_OneJobFileDamaged_ListsTheOtherJobsAndNamesTheDamagedOne()
+    {
+        AddJob("damaged-good", Station.Build);
+        string damagedFolder = _factory.Host.Store.GetJobFolder("damaged-bad");
+        Directory.CreateDirectory(damagedFolder);
+        File.WriteAllText(Path.Combine(damagedFolder, JobStore.JobFileName), """{"Station":"Build"}""");
+        try
+        {
+            HttpResponseMessage response = await _client.GetAsync("/api/state");
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using JsonDocument state = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Contains(state.RootElement.GetProperty("jobs").EnumerateArray(), job => job.GetProperty("id").GetString() == "damaged-good");
+            Assert.DoesNotContain(state.RootElement.GetProperty("jobs").EnumerateArray(), job => job.GetProperty("id").GetString() == "damaged-bad");
+            JsonElement unreadable = Assert.Single(state.RootElement.GetProperty("unreadableJobs").EnumerateArray(), job => job.GetProperty("id").GetString() == "damaged-bad");
+            Assert.Contains("is not a readable job", unreadable.GetProperty("problem").GetString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(damagedFolder, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task GetJob_FolderHoldsInternalFiles_ListsOnlyShowableFiles()
     {
         string folder = AddJob("files-1", Station.You);

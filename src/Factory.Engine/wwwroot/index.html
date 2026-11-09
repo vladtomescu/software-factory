@@ -855,6 +855,7 @@ function renderBanners(state) {
     nodes.push(...pauseBanners(state.jobs), ...panelBanners(state.panels));
     if (state.lastPollError) nodes.push(banner('The engine could not read the client\'s list.', state.lastPollError));
     if (state.lastLoopError) nodes.push(banner('The engine\'s last pass failed.', state.lastLoopError));
+    for (const job of state.unreadableJobs ?? []) nodes.push(banner(`The engine cannot read job ${job.id}, so the board leaves it out.`, job.problem));
   }
   document.getElementById('banners').replaceChildren(...nodes);
 }

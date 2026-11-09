@@ -225,6 +225,41 @@ public sealed class JobStoreTests : IDisposable
     }
 
     [Theory]
+    [InlineData("{ not json")]
+    [InlineData("""{"Station":"Build"}""")]
+    public void LoadAll_OneDamagedJobFile_ReturnsTheOthersAndNamesTheDamagedOne(string damagedContent)
+    {
+        JobStore store = new(_root);
+        store.Save(NewJob("job-1", Station.Review));
+        store.Save(NewJob("job-3", Station.Build));
+        Directory.CreateDirectory(Path.Combine(_root, "job-2"));
+        File.WriteAllText(Path.Combine(_root, "job-2", JobStore.JobFileName), damagedContent);
+
+        IReadOnlyList<JobRecord> jobs = store.LoadAll();
+
+        Assert.Equal(["job-1", "job-3"], jobs.Select(job => job.Id));
+        KeyValuePair<string, string> unreadable = Assert.Single(store.UnreadableJobs);
+        Assert.Equal("job-2", unreadable.Key);
+        Assert.Contains(JobStore.JobFileName, unreadable.Value, StringComparison.Ordinal);
+        InvalidDataException single = Assert.Throws<InvalidDataException>(() => store.Load("job-2"));
+        Assert.Contains("is not a readable job", single.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LoadAll_DamagedFileRepaired_ClearsTheProblem()
+    {
+        JobStore store = new(_root);
+        Directory.CreateDirectory(Path.Combine(_root, "job-1"));
+        File.WriteAllText(Path.Combine(_root, "job-1", JobStore.JobFileName), "{ not json");
+        store.LoadAll();
+        File.Delete(Path.Combine(_root, "job-1", JobStore.JobFileName));
+        store.Save(NewJob("job-1", Station.Review));
+
+        Assert.Single(store.LoadAll());
+        Assert.Empty(store.UnreadableJobs);
+    }
+
+    [Theory]
     [InlineData("..")]
     [InlineData("a/b")]
     [InlineData("")]

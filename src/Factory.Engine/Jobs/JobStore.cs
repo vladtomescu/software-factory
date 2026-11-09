@@ -25,6 +25,7 @@ public sealed class JobStore
 
     private readonly string _jobsFolder;
     private readonly Action<string, string> _replaceFile;
+    private IReadOnlyDictionary<string, string> _unreadableJobs = new Dictionary<string, string>();
 
     public JobStore(string jobsFolder)
         : this(jobsFolder, ReplaceFile)
@@ -103,8 +104,15 @@ public sealed class JobStore
             return copy.ToArray();
         });
 
-        return JsonSerializer.Deserialize<JobRecord>(content, JsonOptions)
-            ?? throw new InvalidDataException($"{path} holds no job.");
+        try
+        {
+            return JsonSerializer.Deserialize<JobRecord>(content, JsonOptions)
+                ?? throw new InvalidDataException($"{path} holds no job.");
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException($"{path} is not a readable job: {ex.Message}", ex);
+        }
     }
 
     /// <summary>Opens a job file for a short read. It stops neither another reader nor the removal of the job folder; a save waits until it closes.</summary>
@@ -113,23 +121,39 @@ public sealed class JobStore
         return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
     }
 
-    /// <summary>Returns every job that has a <c>job.json</c>. A folder with only a leftover temp file is skipped.</summary>
+    /// <summary>The jobs whose <c>job.json</c> the last <see cref="LoadAll"/> could not read, by job id, with the reason.</summary>
+    public IReadOnlyDictionary<string, string> UnreadableJobs => Volatile.Read(ref _unreadableJobs);
+
+    /// <summary>Returns every job that has a <c>job.json</c>. A folder with only a leftover temp file is skipped. A <c>job.json</c> that cannot be read is skipped too and goes to <see cref="UnreadableJobs"/>, so one damaged file never hides the other jobs.</summary>
     public IReadOnlyList<JobRecord> LoadAll()
     {
         if (!Directory.Exists(_jobsFolder))
         {
+            Volatile.Write(ref _unreadableJobs, new Dictionary<string, string>());
+
             return [];
         }
 
         List<JobRecord> jobs = [];
+        Dictionary<string, string> unreadable = [];
         foreach (string folder in Directory.EnumerateDirectories(_jobsFolder).Order(StringComparer.Ordinal))
         {
-            JobRecord? job = Load(Path.GetFileName(folder));
-            if (job is not null)
+            string jobId = Path.GetFileName(folder);
+            try
             {
-                jobs.Add(job);
+                JobRecord? job = Load(jobId);
+                if (job is not null)
+                {
+                    jobs.Add(job);
+                }
+            }
+            catch (InvalidDataException ex)
+            {
+                unreadable[jobId] = ex.Message;
             }
         }
+
+        Volatile.Write(ref _unreadableJobs, unreadable);
 
         return jobs;
     }
