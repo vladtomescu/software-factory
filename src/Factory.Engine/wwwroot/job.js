@@ -646,8 +646,9 @@
 
   // What waits on the reader
 
-  function feedbackPart(job) {
-    const feedback = textBox(job.id, 'feedback', 'Feedback');
+  /** At Deliver the same part reads "Send back", because the change already went out and stays open. */
+  function feedbackPart(job, label = 'Feedback', sendLabel = 'Send feedback', explanation = 'Feedback returns the job to Build with a fresh round budget.') {
+    const feedback = textBox(job.id, 'feedback', label);
     feedback.box.placeholder = 'Paste a PNG or JPEG image here to send it along. The text is then optional.';
     feedback.box.addEventListener('paste', event => addPastedImages(feedback.key, event).catch(error => {
       viewError = error.message;
@@ -656,7 +657,7 @@
     const frame = element('div', 'feedback');
     frame.append(feedback.box, imagePreviews(feedback.key));
     const sendRow = element('div', 'send-row');
-    sendRow.append(sendButton('Send feedback', job.id, feedback, 'feedback'), element('p', '', 'Feedback returns the job to Build with a fresh round budget.'));
+    sendRow.append(sendButton(sendLabel, job.id, feedback, 'feedback'), element('p', '', explanation));
     const block = element('section', 'panel-part');
     block.append(feedback.label, frame, sendRow);
     return block;
@@ -757,7 +758,9 @@
     return [row, note(text)];
   }
 
-  function decisionAtDeliver(job) {
+  /** Once no delivery runs, he can test the change and send the job back. The engine offers the actions only then, and a running one shows always. */
+  function decisionAtDeliver(detail) {
+    const job = detail.job;
     const nodes = [];
     if (job.isDeliveryPending) nodes.push(note('The engine delivers this job now.'));
     if (job.changeUrl) nodes.push(changeLink(job));
@@ -767,6 +770,10 @@
       if (!job.isDeliveryPending) {
         nodes.push(button('Resync', `${job.id}:resync`, 'button', node => act(node, () => post(jobPath(job.id, '/resync')))), note('Resync brings in the target branch, runs the gate again and pushes.'));
       }
+    }
+    nodes.push(...detail.actions.map(action => jobActionBlock(job.id, action)));
+    if (!job.isDeliveryPending) {
+      nodes.push(feedbackPart(job, 'Send back', 'Send back', `Send back returns the job to Build with a fresh round budget. The ${names().change} stays open, and your next Approve updates it.`));
     }
     return nodes;
   }
@@ -778,7 +785,7 @@
     }
     if (job.parkedFor) return [...decisionWhenParked(job, detail.actions), ...detail.actions.map(action => jobActionBlock(job.id, action))];
     switch (job.station) {
-      case 'Deliver': return decisionAtDeliver(job);
+      case 'Deliver': return decisionAtDeliver(detail);
       case 'Merged': return [note(job.isReleased ? `The ${names().change} is merged and released.` : `The ${names().change} is merged. It waits for a release.`), ...(job.changeUrl ? [changeLink(job)] : [])];
       default: return [note('Nothing waits on you. The engine works on this job.')];
     }
@@ -1201,7 +1208,7 @@
       .job-facts { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-top: 10px; color: var(--dust); font-size: 15px; }
       .job-facts .here-fact { color: var(--accent); font-weight: 600; }
       .job-proof { display: flex; flex-direction: column; gap: 7px; max-width: 560px; margin-top: 18px; }
-      .job-layout { display: grid; grid-template-columns: minmax(0, 1fr) 430px; gap: 44px; align-items: start; }
+      .job-layout { display: grid; grid-template-columns: minmax(0, 1fr) 500px; gap: 44px; align-items: start; }
       .reading { grid-column: 1; grid-row: 1; min-width: 0; border-bottom: 1px solid var(--line); }
 
       /* Accordion: text on the floor itself, so the panel is the only raised thing. */

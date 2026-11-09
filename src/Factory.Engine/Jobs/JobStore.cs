@@ -9,6 +9,7 @@ public sealed class JobStore
 {
     public const string JobFileName = "job.json";
     public const string TicketFileName = "ticket.md";
+    public const string QueuePausedFileName = "queue-paused";
 
     private const string TempSuffix = ".tmp";
     private const string QuotePrefix = "> ";
@@ -38,6 +39,24 @@ public sealed class JobStore
         ArgumentNullException.ThrowIfNull(replaceFile);
         _jobsFolder = jobsFolder;
         _replaceFile = replaceFile;
+    }
+
+    /// <summary>Tells whether he paused the queue. A marker file beside the job folders keeps the pause through a restart.</summary>
+    public bool IsQueuePaused => File.Exists(Path.Combine(_jobsFolder, QueuePausedFileName));
+
+    /// <summary>Writes or removes the queue's pause marker.</summary>
+    public void SetQueuePaused(bool isPaused)
+    {
+        string path = Path.Combine(_jobsFolder, QueuePausedFileName);
+        if (isPaused)
+        {
+            Directory.CreateDirectory(_jobsFolder);
+            File.WriteAllText(path, string.Empty);
+        }
+        else
+        {
+            File.Delete(path);
+        }
     }
 
     /// <summary>Writes the record to a temp file, then renames it over <c>job.json</c>.</summary>

@@ -111,11 +111,38 @@ public sealed class JobActionServiceTests : IDisposable
     [InlineData(Station.You, true)]
     public async Task StartAsync_NeitherAtYouNorParked_IsRefusedAndRunsNothing(Station station, bool rejected)
     {
-        AddJob(station, job => job with { IsRejected = rejected });
+        AddJob(station, job => job with { IsRejected = rejected, IsDeliveryPending = true });
 
         await Assert.ThrowsAsync<JobActionRefusedException>(() => _service.StartAsync(JobId, Sandbox).WaitAsync(Bound));
 
         Assert.Empty(_calls);
+        Assert.False(MarkerExists());
+    }
+
+    [Fact]
+    public async Task StartAsync_AtDeliverWithNoDeliveryToRun_RunsTheScriptAndOffersStop()
+    {
+        AddJob(Station.Deliver, job => job with { ChangeUrl = "https://host.test/change/1" });
+
+        await _service.StartAsync(JobId, Sandbox).WaitAsync(Bound);
+
+        Assert.Equal(["start"], _calls);
+        Assert.True(Assert.Single(_service.ForJob(_store.Load(JobId)!)).IsRunning);
+        Assert.Empty(_service.GetJobsToStop());
+    }
+
+    [Theory]
+    [InlineData(Station.Build, false)]
+    [InlineData(Station.Deliver, true)]
+    public async Task StopIfJobMovedOnAsync_DeliveredJobSentBackOrRedelivered_StopsAndClearsTheMarker(Station station, bool isDeliveryPending)
+    {
+        AddJob(Station.Deliver, job => job with { ChangeUrl = "https://host.test/change/1" });
+        await _service.StartAsync(JobId, Sandbox).WaitAsync(Bound);
+        _store.Save(_store.Load(JobId)! with { Station = station, IsDeliveryPending = isDeliveryPending });
+
+        await _service.StopIfJobMovedOnAsync(JobId).WaitAsync(Bound);
+
+        Assert.Equal(["start", "stop"], _calls);
         Assert.False(MarkerExists());
     }
 
@@ -351,7 +378,7 @@ public sealed class JobActionServiceTests : IDisposable
     {
         AddJob(Station.You);
         await _service.StartAsync(JobId, Sandbox).WaitAsync(Bound);
-        _store.Save(_store.Load(JobId)! with { Station = station, IsRejected = rejected });
+        _store.Save(_store.Load(JobId)! with { Station = station, IsRejected = rejected, IsDeliveryPending = true });
         Assert.Equal([JobId], _service.GetJobsToStop());
 
         await _service.StopIfJobMovedOnAsync(JobId).WaitAsync(Bound);

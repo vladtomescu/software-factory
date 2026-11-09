@@ -9,7 +9,7 @@ namespace Factory.Engine.Orchestration;
 /// <summary>One client job action as a job's view shows it. <see cref="Output"/> is the JSON the start script printed, or null before it ended.</summary>
 public sealed record JobActionView(string Name, string Label, bool IsRunning, bool IsStarting, JsonElement? Output);
 
-/// <summary>Starts and stops the client's job actions, and stops them when a job moves on. A job action may start at You, or on a parked job that has a worktree and no work running, and only for a surface on the job's spec.</summary>
+/// <summary>Starts and stops the client's job actions, and stops them when a job moves on. A job action may start at You, at Deliver while no delivery runs, or on a parked job that has a worktree and no work running, and only for a surface on the job's spec.</summary>
 /// <remarks>A marker file in the job folder says an action runs, so a restart still knows what to stop. The marker exists before the start script runs, so a job that moves on during a slow start still gets its stop. One gate per job keeps a stop behind a start that is still running. A stop that fails keeps its marker, shows in <see cref="Problems"/>, and repeats on the retry interval. The job moves on, because a stuck script must not hold it. A start that the time limit kills ran no cleanup of its own, so the stop script runs at once. A graceful engine stop runs the stop script for every marker. A crash runs nothing, so the marker stays and a person's Stop clears it.</remarks>
 public sealed class JobActionService
 {
@@ -73,7 +73,7 @@ public sealed class JobActionService
     }
 
     /// <summary>Runs the start script, and the caller reads its result. A script that fails cleaned up after itself and leaves no marker. A script the time limit killed could not, so its stop script runs, and the marker stays until that stop succeeds.</summary>
-    /// <exception cref="JobActionRefusedException">The job neither waits at You nor is parked with a worktree, work still runs on the parked job, its spec lacks the action's surface, or the action already runs.</exception>
+    /// <exception cref="JobActionRefusedException">The job neither waits at You, nor at Deliver with no delivery to run, nor is parked with a worktree, work still runs on the parked job, its spec lacks the action's surface, or the action already runs.</exception>
     public async Task<ScriptResult> StartAsync(string jobId, JobActionConfig action, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(action);
@@ -84,7 +84,7 @@ public sealed class JobActionService
             JobRecord job = _store.Load(jobId) ?? throw new InvalidOperationException($"Job {jobId} has no {JobStore.JobFileName}.");
             if (!MayRunAction(job))
             {
-                throw new JobActionRefusedException($"Job {jobId} does not wait at You and is not parked with a worktree, so '{action.Label}' cannot start.");
+                throw new JobActionRefusedException($"Job {jobId} waits neither at You, nor at Deliver with no delivery to run, nor parked with a worktree, so '{action.Label}' cannot start.");
             }
 
             if (IsParkedWithWorkRunning(job))
@@ -141,7 +141,7 @@ public sealed class JobActionService
         }
     }
 
-    /// <summary>Stops every running action of a job that moved on: it no longer waits at You and is no longer parked. A job that still may run actions returns at once. A failure goes to <see cref="Problems"/>.</summary>
+    /// <summary>Stops every running action of a job that moved on: it no longer waits at You or at Deliver with no delivery to run, and is no longer parked. A job that still may run actions returns at once. A failure goes to <see cref="Problems"/>.</summary>
     /// <remarks>It always waits for the gate, because a start that read the job before it moved may not have written its marker yet.</remarks>
     public async Task StopIfJobMovedOnAsync(string jobId, CancellationToken cancellationToken = default)
     {
@@ -255,14 +255,14 @@ public sealed class JobActionService
         return result;
     }
 
-    /// <summary>A job at You and a parked job with a worktree wait for a person or a retry, so no agent touches the worktree.</summary>
+    /// <summary>A job at You, a job at Deliver with no delivery to run, and a parked job with a worktree wait for a person or a retry, so no agent touches the worktree.</summary>
     private static bool MayRunAction(JobRecord job)
     {
         return job switch
         {
             { IsRejected: true } => false,
             { ParkedFor: not null } => job.WorktreeFolder is not null,
-            _ => job.Station == Station.You,
+            _ => job.Station == Station.You || JobStateMachine.IsDelivered(job),
         };
     }
 

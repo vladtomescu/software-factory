@@ -133,6 +133,7 @@ public class JobStateMachineTests
         [("Deliver", "ChangeOpened")] = (Station.Deliver, null, false),
         [("Deliver", "FailRound")] = (Station.Build, null, false),
         [("Deliver", "Park:Environment")] = (Station.Deliver, ParkReason.Environment, false),
+        [("Deliver", "Feedback")] = (Station.Build, null, false),
 
         [("DeliverOpenChange", "ChangeOpened")] = (Station.Deliver, null, false),
         [("DeliverOpenChange", "FailRound")] = (Station.Build, null, false),
@@ -140,6 +141,7 @@ public class JobStateMachineTests
         [("DeliverOpenChange", "ChangeMerged")] = (Station.Merged, null, false),
         [("DeliverOpenChange", "ChangeClosed")] = (Station.You, null, false),
         [("DeliverOpenChange", "Resync")] = (Station.Deliver, null, false),
+        [("DeliverOpenChange", "Feedback")] = (Station.Build, null, false),
 
         [("DeliverOpenChange/Environment", "ChangeMerged")] = (Station.Merged, null, false),
         [("DeliverOpenChange/Environment", "ChangeClosed")] = (Station.You, null, false),
@@ -272,6 +274,25 @@ public class JobStateMachineTests
         JobRecord moved = _machine.Apply(merged, new JobMove.Released());
 
         Assert.Equal(merged with { IsReleased = true }, moved);
+    }
+
+    [Fact]
+    public void Apply_FeedbackAtDeliverWithOpenChange_StartsAFreshBudgetAndKeepsTheChange()
+    {
+        JobRecord delivered = States["DeliverOpenChange"] with { Round = 3, SpecRounds = 1 };
+
+        JobRecord moved = _machine.Apply(delivered, new JobMove.Feedback());
+
+        Assert.Equal(delivered with { Station = Station.Build, Round = 1, SpecRounds = 0 }, moved);
+        Assert.True(JobStateMachine.HasOpenChange(moved));
+    }
+
+    [Fact]
+    public void Apply_StartOfARunNextJob_ClearsTheMark()
+    {
+        JobRecord moved = _machine.Apply(NewJob with { RunNextAt = DateTimeOffset.UnixEpoch }, new JobMove.Start(Worktree, Target));
+
+        Assert.Null(moved.RunNextAt);
     }
 
     [Fact]

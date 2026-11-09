@@ -202,10 +202,20 @@ public sealed class QueueService
         return Move(job, new JobMove.RunNext(DateTimeOffset.UtcNow));
     }
 
-    /// <summary>Returns the jobs that may start now: they sit at Queue with no park and no rejection, and a slot is free. Jobs he marked Run next come first, the latest mark first. The station runner moves each with <see cref="JobMove.Start"/>, which takes its slot.</summary>
+    /// <summary>Tells whether he paused the queue. The pause survives a restart.</summary>
+    public bool IsPaused => _store.IsQueuePaused;
+
+    /// <summary>Pauses or resumes the queue. Paused, no queued job starts by itself, and a job underway runs on.</summary>
+    public void SetPaused(bool isPaused)
+    {
+        _store.SetQueuePaused(isPaused);
+    }
+
+    /// <summary>Returns the jobs that may start now: they sit at Queue with no park and no rejection, and a slot is free. Jobs he marked Run next come first, the latest mark first. A paused queue returns only the jobs he marked. The station runner moves each with <see cref="JobMove.Start"/>, which takes its slot.</summary>
     public IReadOnlyList<JobRecord> GetStartable()
     {
         IReadOnlyList<JobRecord> jobs = _store.LoadAll();
+        bool isPaused = IsPaused;
         int running = jobs.Count(job => !job.IsRejected && job.ParkedFor is null && job.Station is Station.Spec or Station.Build or Station.Verify or Station.Review);
         int free = _concurrency - running;
         if (free <= 0)
@@ -214,7 +224,7 @@ public sealed class QueueService
         }
 
         return jobs
-            .Where(job => job is { Station: Station.Queue, ParkedFor: null, IsRejected: false })
+            .Where(job => job is { Station: Station.Queue, ParkedFor: null, IsRejected: false } && (!isPaused || job.RunNextAt is not null))
             .OrderBy(job => job.RunNextAt is null)
             .ThenByDescending(job => job.RunNextAt)
             .Take(free)

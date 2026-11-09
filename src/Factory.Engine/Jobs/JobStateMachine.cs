@@ -24,6 +24,7 @@ public abstract record JobMove
 
     public sealed record Approve : JobMove;
 
+    /// <summary>He sends the job back to Build, from You or from Deliver once no delivery runs. An open change stays open, and the next delivery updates it.</summary>
     public sealed record Feedback : JobMove;
 
     public sealed record Reject : JobMove;
@@ -89,7 +90,7 @@ public sealed class JobStateMachine
     {
         JobRecord? moved = move switch
         {
-            JobMove.Start start when IsActiveAt(job, Station.Queue) => Enter(job, Station.Spec) with { WorktreeFolder = start.WorktreeFolder, TargetBranch = start.TargetBranch },
+            JobMove.Start start when IsActiveAt(job, Station.Queue) => Enter(job, Station.Spec) with { WorktreeFolder = start.WorktreeFolder, TargetBranch = start.TargetBranch, RunNextAt = null },
             JobMove.SpecReady ready when IsActiveAt(job, Station.Spec) => Enter(job, Station.Build) with { Round = Math.Min(job.Round + 1, _maxRounds), SpecRounds = job.Round, RoutedBuilderModel = ready.BuilderModel, Risk = ready.Risk },
             JobMove.BuildReady when IsActiveAt(job, Station.Build) => Enter(job, Station.Verify),
             JobMove.VerifyPassed when IsActiveAt(job, Station.Verify) => Enter(job, Station.Review),
@@ -97,7 +98,7 @@ public sealed class JobStateMachine
             JobMove.FailRound failed when IsActiveAt(job, Station.Spec) => FailSpec(job, failed.Reason),
             JobMove.FailRound failed when IsActive(job) && job.Station is Station.Build or Station.Verify or Station.Review or Station.Deliver => FailRound(job, failed.Reason),
             JobMove.Approve when IsActiveAt(job, Station.You) => Enter(job, Station.Deliver) with { IsDeliveryPending = true },
-            JobMove.Feedback when IsActiveAt(job, Station.You) => Enter(job, Station.Build) with { Round = 1, SpecRounds = 0 },
+            JobMove.Feedback when IsActiveAt(job, Station.You) || IsDelivered(job) => Enter(job, Station.Build) with { Round = 1, SpecRounds = 0 },
             JobMove.Reject when IsActiveAt(job, Station.You) && job.ChangeUrl is null => job with { IsRejected = true, Reason = null },
             JobMove.Hold when IsActiveAt(job, Station.You) => job with { IsOnHold = true },
             JobMove.Resume when job.IsOnHold => job with { IsOnHold = false },
@@ -180,6 +181,12 @@ public sealed class JobStateMachine
     private static bool IsActiveAt(JobRecord job, Station station)
     {
         return IsActive(job) && job.Station == station;
+    }
+
+    /// <summary>Tells whether the job waits at Deliver with no delivery to run, so he can test its change or send it back.</summary>
+    public static bool IsDelivered(JobRecord job)
+    {
+        return IsActiveAt(job, Station.Deliver) && !job.IsDeliveryPending;
     }
 
     private static bool CanPark(JobRecord job, ParkReason reason)

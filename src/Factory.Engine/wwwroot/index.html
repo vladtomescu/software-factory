@@ -131,8 +131,13 @@
 
   .panel-link:hover { background: var(--raised); border-color: var(--dust); }
 
+  /* A paused queue shows as a quiet outlined tag beside its button, never a fill. */
+  .queue-control { display: flex; align-items: center; gap: 10px; }
+
+  .queue-state { padding: 4px 10px; border: 1px dashed var(--calm); border-radius: 8px; color: var(--calm); font-size: 14px; white-space: nowrap; }
+
   /* The job view and a panel page show only the way home in the top row. */
-  .in-job .gauges, .in-job .start-form, .in-job .panel-links { display: none; }
+  .in-job .gauges, .in-job .start-form, .in-job .panel-links, .in-job .queue-control { display: none; }
 
   .button {
     display: inline-flex;
@@ -367,6 +372,12 @@
 
   .backlog-tab[aria-selected="true"] { color: var(--chalk); border-bottom-color: var(--dust); }
 
+  .backlog-filter { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+
+  .backlog-filter label { color: var(--dust); font-size: 14px; }
+
+  .backlog-project { height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--floor); color: var(--chalk); font: 15px/1.2 var(--text); }
+
   /* A merged job holds a card-title link, so it needs a positioned box for that link's layer. */
   .merged-item { position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 6px 0 6px 10px; border-left: 3px solid var(--line); font-size: 14px; line-height: 1.4; }
 
@@ -455,6 +466,10 @@
     </div>
   </dl>
   <nav id="panel-links" class="panel-links" aria-label="Panels"></nav>
+  <div class="queue-control">
+    <p id="queue-state" class="queue-state" hidden>Queue paused</p>
+    <button id="queue-button" class="button" type="button">Pause queue</button>
+  </div>
   <form id="start-form" class="start-form">
     <label id="start-label" for="start-address">Address</label>
     <input id="start-address" type="text" autocomplete="off" spellcheck="false">
@@ -466,6 +481,10 @@
 <main>
   <div id="line" class="line"></div>
   <section class="lane" aria-label="Backlog">
+    <div class="backlog-filter">
+      <label for="backlog-project">Project</label>
+      <select id="backlog-project" class="backlog-project"></select>
+    </div>
     <div id="backlog-tabs" class="backlog-tabs" role="tablist"></div>
     <div id="backlog-panel" class="lane-cards" role="tabpanel"></div>
   </section>
@@ -861,8 +880,19 @@ const BACKLOG_TABS = [
   { name: 'rejected', label: 'Rejected', pick: job => job.isRejected, draw: rejectedCard, empty: 'No job is rejected.' },
 ];
 const BACKLOG_TAB_STORE = 'factory-board-backlog-tab';
+const BACKLOG_PROJECT_STORE = 'factory-board-backlog-project';
 
 let backlogTab = readBacklogTab();
+let backlogProject = readStored(BACKLOG_PROJECT_STORE) ?? '';
+let backlogProjectOptions = null;
+
+function readStored(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
 
 function readBacklogTab() {
   try {
@@ -896,8 +926,39 @@ function backlogTabButton(tab, count) {
   return button;
 }
 
+function chooseBacklogProject(project) {
+  backlogProject = project;
+  try {
+    localStorage.setItem(BACKLOG_PROJECT_STORE, project);
+  } catch {
+    // The choice still holds until the page reloads.
+  }
+  if (boardState) renderBacklog(boardState.jobs);
+}
+
+/** The select lists the projects of the jobs in any backlog tab. It is rebuilt only when that list changes, so an open select stays open between polls. A stored project that left the backlog shows all projects until it comes back. */
+function renderProjectFilter(backlogJobs) {
+  const projects = [...new Set(backlogJobs.map(job => job.project).filter(Boolean))].sort();
+  const select = document.getElementById('backlog-project');
+  const options = projects.join('\n');
+  if (options !== backlogProjectOptions) {
+    backlogProjectOptions = options;
+    const all = element('option', '', 'All projects');
+    all.value = '';
+    select.replaceChildren(all, ...projects.map(project => {
+      const option = element('option', '', project);
+      option.value = project;
+      return option;
+    }));
+  }
+  const shown = projects.includes(backlogProject) ? backlogProject : '';
+  select.value = shown;
+  return shown;
+}
+
 function renderBacklog(jobs) {
-  const picked = new Map(BACKLOG_TABS.map(tab => [tab.name, jobs.filter(tab.pick)]));
+  const project = renderProjectFilter(jobs.filter(job => BACKLOG_TABS.some(tab => tab.pick(job))));
+  const picked = new Map(BACKLOG_TABS.map(tab => [tab.name, jobs.filter(job => tab.pick(job) && (!project || job.project === project))]));
   document.getElementById('backlog-tabs').replaceChildren(...BACKLOG_TABS.map(tab => backlogTabButton(tab, picked.get(tab.name).length)));
   const tab = BACKLOG_TABS.find(candidate => candidate.name === backlogTab);
   const cards = picked.get(tab.name).map(tab.draw);
@@ -907,9 +968,26 @@ function renderBacklog(jobs) {
   panel.replaceChildren(...cards);
 }
 
+function renderQueueControl(isPaused) {
+  document.getElementById('queue-state').hidden = !isPaused;
+  const button = document.getElementById('queue-button');
+  button.textContent = isPaused ? 'Resume queue' : 'Pause queue';
+  button.title = isPaused ? 'Queued jobs start again by themselves.' : 'No queued job starts by itself. Run next still starts the job you pick, and jobs underway run on.';
+}
+
+function watchQueueControl() {
+  const button = document.getElementById('queue-button');
+  button.addEventListener('click', () => act(button, () => post(boardState?.isQueuePaused ? '/api/queue/resume' : '/api/queue/pause')));
+}
+
+function watchProjectFilter() {
+  document.getElementById('backlog-project').addEventListener('change', event => chooseBacklogProject(event.target.value));
+}
+
 function render(state) {
   const focusKey = document.activeElement?.dataset?.key;
   renderStartForm(state.displayNames);
+  renderQueueControl(state.isQueuePaused);
   renderPanelLinks(state.panels);
   renderGauges(state.jobs);
   renderStations(state);
@@ -979,6 +1057,8 @@ window.board = { get state() { return boardState; }, refresh, post, clientWords,
 
 buildLine();
 watchStartForm();
+watchQueueControl();
+watchProjectFilter();
 pollForever();
 </script>
 <script src="text.js" defer></script>

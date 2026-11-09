@@ -296,6 +296,37 @@ public sealed class QueueServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetStartable_Paused_ReturnsOnlyTheRunNextJobsAndSurvivesARestart()
+    {
+        _tickets.AddRange([Ticket("t1"), Ticket("t2"), Ticket("t3")]);
+        QueueService queue = NewQueue(concurrency: 3);
+        await queue.PollAsync();
+        queue.SetPaused(true);
+
+        Assert.Empty(queue.GetStartable());
+
+        queue.RunNext("t2");
+        QueueService restarted = NewQueue(concurrency: 3);
+
+        Assert.True(restarted.IsPaused);
+        Assert.Equal("t2", Assert.Single(restarted.GetStartable()).Id);
+    }
+
+    [Fact]
+    public async Task GetStartable_Resumed_ReturnsEveryQueuedJobAgain()
+    {
+        _tickets.AddRange([Ticket("t1"), Ticket("t2")]);
+        QueueService queue = NewQueue(concurrency: 2);
+        await queue.PollAsync();
+        queue.SetPaused(true);
+
+        queue.SetPaused(false);
+
+        Assert.False(queue.IsPaused);
+        Assert.Equal(new[] { "t1", "t2" }, queue.GetStartable().Select(job => job.Id));
+    }
+
+    [Fact]
     public async Task RunNext_QueuedJob_TakesTheOnlyFreeSlot()
     {
         _tickets.AddRange([Ticket("t1"), Ticket("t2")]);

@@ -123,12 +123,12 @@ public sealed class DeliveryService
         }
     }
 
-    /// <summary>Stores his feedback and its images for the builder and returns the job to Build with a fresh round budget. The round folders of the earlier budget move to a <c>feedback-n</c> folder, so their evidence cannot pass for the new rounds'. The images stay where they are, because <c>feedback.md</c> keeps listing them.</summary>
+    /// <summary>Stores his feedback and its images for the builder and returns the job to Build with a fresh round budget, from You or from Deliver. An open change stays open, and the next delivery updates it. The round folders of the earlier budget move to a <c>feedback-n</c> folder, so their evidence cannot pass for the new rounds'. The images stay where they are, because <c>feedback.md</c> keeps listing them.</summary>
     /// <param name="jobId">The job.</param>
     /// <param name="feedback">His text. It may stay blank when images come with it.</param>
     /// <param name="images">The content of each image he pasted.</param>
-    /// <exception cref="IllegalJobMoveException">The job does not wait at You.</exception>
-    /// <exception cref="JobActionRefusedException">An image is no PNG or JPEG file, or the images break a limit. Nothing is stored, and the job stays at You.</exception>
+    /// <exception cref="IllegalJobMoveException">The job waits neither at You nor at Deliver with no delivery to run.</exception>
+    /// <exception cref="JobActionRefusedException">An image is no PNG or JPEG file, or the images break a limit. Nothing is stored, and the job stays where it is.</exception>
     public JobRecord Feedback(string jobId, string? feedback, IReadOnlyList<byte[]>? images = null)
     {
         images ??= [];

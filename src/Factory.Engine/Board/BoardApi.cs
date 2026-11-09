@@ -43,7 +43,7 @@ public sealed record JobFile(string Name, long Size, DateTime WrittenAt);
 
 public sealed record JobDetail(JobCard Job, IReadOnlyList<JobFile> Files, IReadOnlyList<JobActionView> Actions);
 
-/// <summary>The board's whole state. <see cref="CanMerge"/> is true when the client has a merge script, so the board offers Merge.</summary>
+/// <summary>The board's whole state. <see cref="CanMerge"/> is true when the client has a merge script, so the board offers Merge. <see cref="IsQueuePaused"/> is true while he paused the queue.</summary>
 public sealed record BoardState(
     DisplayNames DisplayNames,
     int Rounds,
@@ -54,7 +54,8 @@ public sealed record BoardState(
     string? LastPollError,
     string? LastLoopError,
     string BoardTitle,
-    bool CanMerge);
+    bool CanMerge,
+    bool IsQueuePaused);
 
 /// <summary>A panel in the board's state. <see cref="Pause"/> is set when a usage limit or an expired login stopped the last run, and the board shows the banner from it.</summary>
 public sealed record PanelSummary(string Name, string Title, bool IsRunning, string? FileDate, string? Problem, RunOutcome? Pause);
@@ -142,6 +143,8 @@ public static class BoardApi
         api.MapPost("/jobs/{id}/action/{name}/stop", (string id, string name, FactoryHost factory, ClientConfig config, IHostApplicationLifetime lifetime) =>
             RunJobActionAsync(factory, config, id, name, start: false, lifetime.ApplicationStopping));
 
+        api.MapPost("/queue/pause", (FactoryHost factory) => SetQueuePaused(factory, isPaused: true));
+        api.MapPost("/queue/resume", (FactoryHost factory) => SetQueuePaused(factory, isPaused: false));
         api.MapPost("/panels/{name}/run", RunPanel);
         api.MapPost("/stop", (IHostApplicationLifetime lifetime) =>
         {
@@ -168,7 +171,15 @@ public static class BoardApi
             factory.Queue.LastPollError,
             factory.LastLoopError,
             config.BoardTitle,
-            config.MergeScript is not null);
+            config.MergeScript is not null,
+            factory.Queue.IsPaused);
+    }
+
+    private static IResult SetQueuePaused(FactoryHost factory, bool isPaused)
+    {
+        factory.Queue.SetPaused(isPaused);
+
+        return Results.Ok(new { isPaused });
     }
 
     private static IResult GetJob(string id, FactoryHost factory)

@@ -425,6 +425,39 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
+    public async Task Feedback_JobAtDeliverWithNoDeliveryToRun_ReturnsToBuildAndKeepsTheChange()
+    {
+        const string changeUrl = "https://host.test/change/7";
+        string folder = AddJob("feedback-deliver-1", Station.Deliver, job => job with { ChangeUrl = changeUrl });
+
+        HttpResponseMessage response = await PostJsonAsync("/api/jobs/feedback-deliver-1/feedback", new { text = "The button is too small." });
+
+        JsonElement card = await ReadJsonAsync(response);
+        Assert.Equal("Build", card.GetProperty("station").GetString());
+        Assert.Equal(changeUrl, card.GetProperty("changeUrl").GetString());
+        Assert.Contains("The button is too small.", File.ReadAllText(Path.Combine(folder, "feedback.md")));
+    }
+
+    [Fact]
+    public async Task PauseThenResume_Queue_ShowsInTheStateAndSurvivesInTheJobsFolder()
+    {
+        try
+        {
+            HttpResponseMessage paused = await _client.PostAsync("/api/queue/pause", null);
+
+            Assert.Equal(HttpStatusCode.OK, paused.StatusCode);
+            Assert.True((await GetJsonAsync("/api/state")).GetProperty("isQueuePaused").GetBoolean());
+            Assert.True(new JobStore(Path.Combine(_factory.ClientFolder, FactoryHost.JobsFolderName)).IsQueuePaused);
+        }
+        finally
+        {
+            await _client.PostAsync("/api/queue/resume", null);
+        }
+
+        Assert.False((await GetJsonAsync("/api/state")).GetProperty("isQueuePaused").GetBoolean());
+    }
+
+    [Fact]
     public async Task Feedback_ImageWithoutText_ReturnsToBuildAndStaysOutOfTheFileList()
     {
         string folder = AddJob("feedback-image-1", Station.You);
@@ -734,7 +767,7 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
         HttpResponseMessage noSurface = await _client.PostAsync("/api/jobs/action-3/action/sandbox", null);
 
         Assert.Equal(HttpStatusCode.Conflict, notAtYou.StatusCode);
-        Assert.Contains("does not wait at You", (await ReadJsonAsync(notAtYou)).GetProperty("error").GetString());
+        Assert.Contains("waits neither at You", (await ReadJsonAsync(notAtYou)).GetProperty("error").GetString());
         Assert.Equal(HttpStatusCode.Conflict, noSurface.StatusCode);
         Assert.Contains("surface", (await ReadJsonAsync(noSurface)).GetProperty("error").GetString());
         Assert.Empty((await GetJsonAsync("/api/jobs/action-2")).GetProperty("actions").EnumerateArray());
