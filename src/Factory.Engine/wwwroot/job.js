@@ -837,7 +837,7 @@
 
   // What the reader reads
 
-  /** The ticket stays plain text. Only the quote marks the engine added go, along with the first line, which the page title already shows. */
+  /** The ticket text without the quote marks the engine added and without the first line, which the page title already shows. */
   function ticketPlainText(job, text) {
     const lines = text.replace(/\r\n/g, '\n').split('\n').map(line => line.replace(QUOTE_PREFIX, ''));
     if (lines[0]?.startsWith(`${job.ticketId}: `)) lines.shift();
@@ -847,7 +847,9 @@
 
   function ticketSection(job, texts) {
     const text = texts.get(TICKET_FILE);
-    return part(job.id, capitalize(names().ticket), null, () => [text ? element('div', 'job-text', ticketPlainText(job, text)) : note(`The job has no ${names().ticket} text yet.`)], { open: true });
+    let blockNumber = 0;
+    const formatted = () => (blockNumber = 0, window.boardText.formatText(ticketPlainText(job, text), code => codeBlock(code, `${job.id}:ticket-copy:${blockNumber++}`)));
+    return part(job.id, capitalize(names().ticket), null, () => [text ? formatted() : note(`The job has no ${names().ticket} text yet.`)], { open: true });
   }
 
   function summarySection(jobId, texts) {

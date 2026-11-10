@@ -54,7 +54,8 @@ builder.Services.AddSingleton(panels);
 WebApplication app = builder.Build();
 app.UseOriginGuard();
 app.UseDefaultFiles();
-app.UseStaticFiles();
+// The page stays open all day, so the browser must ask for a newer script after each engine restart.
+app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache" });
 app.MapBoardApi();
 
 // The port comes first: a second instance of a client fails here, before it can touch a job.
