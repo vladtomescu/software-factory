@@ -37,6 +37,7 @@ public sealed class DeliveryService
     private const string ClosedState = "closed";
     private const string OpenState = "open";
     private const int BytesPerMegabyte = 1024 * 1024;
+    private const int ShortShaLength = 7;
 
     /// <summary>How long a job with a merge sent waits for the code host to show the change merged, before it waits for his merge again.</summary>
     private static readonly TimeSpan MergeConfirmLimit = TimeSpan.FromHours(1);
@@ -61,6 +62,7 @@ public sealed class DeliveryService
     private readonly SemaphoreSlim _pollGate = new(1, 1);
     private readonly ConcurrentDictionary<string, byte> _busyJobs = new();
     private readonly ConcurrentDictionary<string, bool> _targetMoved = new();
+    private readonly ConcurrentDictionary<string, bool> _branchMoved = new();
     private readonly ConcurrentDictionary<string, string> _jobProblems = new();
 
     /// <param name="store">The job folders.</param>
@@ -114,6 +116,12 @@ public sealed class DeliveryService
     public bool IsTargetMoved(string jobId)
     {
         return _targetMoved.TryGetValue(jobId, out bool moved) && moved;
+    }
+
+    /// <summary>Tells whether commits came into the job branch from outside the factory, as the last poll read it. The board marks the job and offers Take branch head. A restart forgets it until the next poll.</summary>
+    public bool IsBranchMoved(string jobId)
+    {
+        return _branchMoved.TryGetValue(jobId, out bool moved) && moved;
     }
 
     /// <summary>Takes his Approve: the job moves to Deliver. Its one commit, push and change follow in <see cref="DeliverAsync"/>. The move stops a running job action before the delivery touches the worktree.</summary>
@@ -181,6 +189,7 @@ public sealed class DeliveryService
 
         JobRecord rejected = Move(jobId, new JobMove.Reject());
         _targetMoved.TryRemove(jobId, out _);
+        _branchMoved.TryRemove(jobId, out _);
         if (!_busyJobs.TryAdd(jobId, 0))
         {
             return rejected;
@@ -332,6 +341,43 @@ public sealed class DeliveryService
         }
     }
 
+    /// <summary>Takes his Take branch head click: the job's running actions stop, then the deliver script's Take step fetches the commits that came into the job branch from outside the factory. The job returns to You with those commits in its reason, so he reviews them before his next Approve delivers them.</summary>
+    /// <exception cref="JobActionRefusedException">The job has no open change at Deliver, the merge already went through, another step holds it, or the script refused or failed. The message says why, and the job stays at Deliver.</exception>
+    public async Task<JobRecord> TakeBranchHeadAsync(string jobId, CancellationToken cancellationToken = default)
+    {
+        if (!_busyJobs.TryAdd(jobId, 0))
+        {
+            throw new JobActionRefusedException($"Job {jobId} is busy at this moment. Try Take branch head again in a moment.");
+        }
+
+        try
+        {
+            JobRecord job = LoadJob(jobId);
+            RefuseWhileMergeSent(job);
+            if (!JobStateMachine.IsDelivered(job) || job.ChangeUrl is null)
+            {
+                throw new JobActionRefusedException($"Job {jobId} has no delivered open change, so Take branch head does nothing.");
+            }
+
+            await _stopJobActionsBeforeMerge(jobId, cancellationToken);
+
+            ScriptResult take = await _deliver(_store.GetJobFolder(jobId), DeliverStep.Take, cancellationToken);
+            if (take.Outcome != ScriptOutcome.Success)
+            {
+                throw new JobActionRefusedException(DescribeTakeRefusal(take));
+            }
+
+            JobRecord moved = Move(jobId, new JobMove.BranchTaken(DescribeTakenCommits(take)));
+            _branchMoved.TryRemove(jobId, out _);
+
+            return moved;
+        }
+        finally
+        {
+            _busyJobs.TryRemove(jobId, out _);
+        }
+    }
+
     /// <summary>Returns the jobs that wait for <see cref="DeliverAsync"/>, also after a restart.</summary>
     public IReadOnlyList<JobRecord> GetPendingDeliveries()
     {
@@ -447,6 +493,7 @@ public sealed class DeliveryService
 
         _jobProblems.TryRemove(job.Id, out _);
         _targetMoved[job.Id] = reading.TargetMoved;
+        _branchMoved[job.Id] = reading.BranchMoved;
         ApplyChangeState(job, reading.State);
     }
 
@@ -461,6 +508,7 @@ public sealed class DeliveryService
         }
 
         _targetMoved.TryRemove(job.Id, out _);
+        _branchMoved.TryRemove(job.Id, out _);
 
         return state == MergedState
             ? Move(job.Id, new JobMove.ChangeMerged())
@@ -531,6 +579,7 @@ public sealed class DeliveryService
         }
 
         _targetMoved.TryRemove(job.Id, out _);
+        _branchMoved.TryRemove(job.Id, out _);
 
         return Move(job.Id, new JobMove.ChangeOpened(url, nextStep));
     }
@@ -606,6 +655,36 @@ public sealed class DeliveryService
         return $"The deliver script's Sync step failed: {sync.Stderr.Trim()}";
     }
 
+    private static string DescribeTakeRefusal(ScriptResult take)
+    {
+        string message = $"The job branch head was not taken. The deliver script's Take step ended with exit code {take.ExitCode}: {take.Stderr.Trim()}";
+        if (take.Json is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty("conflicts", out JsonElement list) && list.ValueKind == JsonValueKind.Array && list.GetArrayLength() > 0)
+        {
+            message += $" Conflicts in: {string.Join(", ", list.EnumerateArray().Select(item => item.ToString()))}.";
+        }
+
+        return message;
+    }
+
+    /// <summary>Names each taken commit by its short sha and its subject, so You shows what came in.</summary>
+    private static string DescribeTakenCommits(ScriptResult take)
+    {
+        const string Intro = "Commits came into the job branch from outside the factory";
+        const string Request = "Review them, then Approve.";
+        List<string> commits = [];
+        if (take.Json is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty("commits", out JsonElement list) && list.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement commit in list.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.Object))
+            {
+                string sha = commit.TryGetProperty("sha", out JsonElement shaValue) ? shaValue.ToString() : string.Empty;
+                string subject = commit.TryGetProperty("subject", out JsonElement subjectValue) ? subjectValue.ToString() : string.Empty;
+                commits.Add($"{sha[..Math.Min(ShortShaLength, sha.Length)]} {subject}".Trim());
+            }
+        }
+
+        return commits.Count == 0 ? $"{Intro}. {Request}" : $"{Intro}: {string.Join("; ", commits)}. {Request}";
+    }
+
     private static ChangeReading ParseChangeState(ScriptResult result)
     {
         if (result.Outcome != ScriptOutcome.Success)
@@ -620,8 +699,9 @@ public sealed class DeliveryService
         }
 
         bool targetMoved = result.Json!.Value.TryGetProperty("targetMoved", out JsonElement moved) && moved.ValueKind == JsonValueKind.True;
+        bool branchMoved = result.Json.Value.TryGetProperty("branchMoved", out JsonElement branch) && branch.ValueKind == JsonValueKind.True;
 
-        return new ChangeReading(state, targetMoved, null);
+        return new ChangeReading(state, targetMoved, branchMoved, null);
     }
 
     /// <summary>Checks every image before anything is stored, and returns the file extension of each.</summary>
@@ -757,11 +837,11 @@ public sealed class DeliveryService
         return _store.Load(jobId) ?? throw new InvalidOperationException($"Job {jobId} has no {JobStore.JobFileName}.");
     }
 
-    private sealed record ChangeReading(string State, bool TargetMoved, string? Problem)
+    private sealed record ChangeReading(string State, bool TargetMoved, bool BranchMoved, string? Problem)
     {
         public static ChangeReading Failed(string problem)
         {
-            return new ChangeReading(string.Empty, false, problem);
+            return new ChangeReading(string.Empty, false, false, problem);
         }
     }
 }

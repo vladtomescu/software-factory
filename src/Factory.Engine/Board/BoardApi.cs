@@ -26,6 +26,7 @@ public sealed record JobCard(
     string? ChangeNextStep,
     DateTimeOffset? MergeSentAt,
     bool TargetMoved,
+    bool BranchMoved,
     string? Problem,
     string? Fault,
     IReadOnlyList<string> DeniedCommands,
@@ -146,6 +147,8 @@ public static class BoardApi
             ActAsync(factory, id, job => factory.Delivery.RetryAsync(job.Id, lifetime.ApplicationStopping)));
         api.MapPost("/jobs/{id}/merge", (string id, FactoryHost factory, ClientConfig config, IHostApplicationLifetime lifetime) =>
             ActAsync(factory, id, job => factory.Delivery.MergeAsync(job.Id, new ClientScripts(config).MergeAsync, lifetime.ApplicationStopping)));
+        api.MapPost("/jobs/{id}/take-branch-head", (string id, FactoryHost factory, IHostApplicationLifetime lifetime) =>
+            ActAsync(factory, id, job => factory.Delivery.TakeBranchHeadAsync(job.Id, lifetime.ApplicationStopping)));
         api.MapPost("/jobs/{id}/action/{name}", (string id, string name, FactoryHost factory, ClientConfig config, IHostApplicationLifetime lifetime) =>
             RunJobActionAsync(factory, config, id, name, start: true, lifetime.ApplicationStopping));
         api.MapPost("/jobs/{id}/action/{name}/stop", (string id, string name, FactoryHost factory, ClientConfig config, IHostApplicationLifetime lifetime) =>
@@ -424,6 +427,7 @@ public static class BoardApi
             job.ChangeNextStep,
             job.MergeSentAt,
             factory.Delivery.IsTargetMoved(job.Id),
+            factory.Delivery.IsBranchMoved(job.Id),
             factory.Delivery.JobProblems.GetValueOrDefault(job.Id) ?? factory.Actions.Problems.GetValueOrDefault(job.Id) ?? factory.Releases.Problems.GetValueOrDefault(job.Id),
             factory.JobFaults.TryGetValue(job.Id, out JobFault? fault) ? fault.Message : null,
             job.DeniedCommands,

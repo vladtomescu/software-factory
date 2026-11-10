@@ -722,6 +722,7 @@ public sealed class ClientScriptsTests : IDisposable
     [Theory]
     [InlineData(DeliverStep.Sync, "Sync")]
     [InlineData(DeliverStep.Publish, "Publish")]
+    [InlineData(DeliverStep.Take, "Take")]
     public async Task DeliverAsync_Step_PassesTheStepName(DeliverStep step, string expected)
     {
         ScriptResult result = await LoadScripts().DeliverAsync(_jobFolder, step);

@@ -23,6 +23,7 @@ public sealed class DeliveryServiceTests : IDisposable
     private const string SyncEvent = "sync";
     private const string GateEvent = "gate";
     private const string PublishEvent = "publish";
+    private const string TakeEvent = "take";
     private const string StateEvent = "state";
     private const string CleanupEvent = "cleanup";
     private const string ReleaseEvent = "release";
@@ -43,6 +44,7 @@ public sealed class DeliveryServiceTests : IDisposable
     private readonly Queue<ScriptResult> _syncResults = new();
     private readonly Queue<ScriptResult> _checksResults = new();
     private readonly Queue<ScriptResult> _publishResults = new();
+    private readonly Queue<ScriptResult> _takeResults = new();
     private readonly Queue<ScriptResult> _stateResults = new();
     private readonly Queue<ScriptResult> _cleanupResults = new();
     private readonly List<int> _cleanupsSeenByActionStops = [];
@@ -186,9 +188,9 @@ public sealed class DeliveryServiceTests : IDisposable
         return new ScriptResult(exitCode, outcome, stdout, stderr, json, null);
     }
 
-    private static ScriptResult ChangeState(string state, bool targetMoved = false)
+    private static ScriptResult ChangeState(string state, bool targetMoved = false, bool branchMoved = false)
     {
-        return Script(0, new JsonObject { ["state"] = state, ["targetMoved"] = targetMoved }.ToJsonString());
+        return Script(0, new JsonObject { ["state"] = state, ["targetMoved"] = targetMoved, ["branchMoved"] = branchMoved }.ToJsonString());
     }
 
     private static ScriptResult Published(string url)
@@ -203,6 +205,13 @@ public sealed class DeliveryServiceTests : IDisposable
             _events.Add(SyncEvent);
 
             return Task.FromResult(_syncResults.TryDequeue(out ScriptResult? sync) ? sync : Script(0, """{"conflicts":[]}"""));
+        }
+
+        if (step == DeliverStep.Take)
+        {
+            _events.Add(TakeEvent);
+
+            return Task.FromResult(_takeResults.TryDequeue(out ScriptResult? take) ? take : Script(0, """{"step":"Take","commit":"abc","commits":[],"files":[]}"""));
         }
 
         _events.Add(PublishEvent);
@@ -1099,6 +1108,79 @@ public sealed class DeliveryServiceTests : IDisposable
         _service.Resync(JobId);
 
         Assert.Throws<IllegalJobMoveException>(() => _service.Resync(JobId));
+    }
+
+    [Fact]
+    public async Task PollAsync_BranchMoved_MarksTheJobAndClearsTheMarkWhenItStopsMoving()
+    {
+        WithOpenChange();
+        _stateResults.Enqueue(ChangeState("open", branchMoved: true));
+
+        await Poll();
+        Assert.True(_service.IsBranchMoved(JobId));
+        Assert.False(_service.IsTargetMoved(JobId));
+        Assert.Equal(Station.Deliver, Saved.Station);
+
+        await Poll();
+        Assert.False(_service.IsBranchMoved(JobId));
+    }
+
+    [Fact]
+    public async Task TakeBranchHeadAsync_ScriptTakesTheCommits_ReturnsTheJobToYouWithThemInTheReason()
+    {
+        WithOpenChange();
+        _stateResults.Enqueue(ChangeState("open", branchMoved: true));
+        await Poll();
+        _events.Clear();
+        _takeResults.Enqueue(Script(0, """{"step":"Take","commit":"dc0c9f8aa11","commits":[{"sha":"dc0c9f8aa11bb22","subject":"fix(agent): keep the key"},{"sha":"1234567890","subject":"docs: note it"}],"files":["a.cs"]}"""));
+
+        JobRecord job = await _service.TakeBranchHeadAsync(JobId).WaitAsync(Bound);
+
+        Assert.Equal([TakeEvent], _events);
+        Assert.Equal([JobId], _stopsBeforeMerge);
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal("Commits came into the job branch from outside the factory: dc0c9f8 fix(agent): keep the key; 1234567 docs: note it. Review them, then Approve.", job.Reason);
+        Assert.Equal(ChangeUrl, job.ChangeUrl);
+        Assert.Null(job.ChangeNextStep);
+        Assert.Equal(Station.You, Saved.Station);
+        Assert.False(_service.IsBranchMoved(JobId));
+    }
+
+    [Fact]
+    public async Task TakeBranchHeadAsync_ScriptRefuses_KeepsTheJobAtDeliverAndNamesTheConflicts()
+    {
+        WithOpenChange();
+        _takeResults.Enqueue(Script(1, """{"conflicts":["src/a.cs","src/b.cs"]}""", "The job branch conflicts with the worktree."));
+
+        JobActionRefusedException refusal = await Assert.ThrowsAsync<JobActionRefusedException>(() => _service.TakeBranchHeadAsync(JobId).WaitAsync(Bound));
+
+        Assert.Contains("The job branch conflicts with the worktree.", refusal.Message);
+        Assert.Contains("src/a.cs, src/b.cs", refusal.Message);
+        Assert.Equal(Station.Deliver, Saved.Station);
+        Assert.Equal(NextStep, Saved.ChangeNextStep);
+    }
+
+    [Fact]
+    public async Task TakeBranchHeadAsync_JobNotDelivered_IsRefusedAndRunsNothing()
+    {
+        Save(Base() with { Station = Station.You, ChangeUrl = ChangeUrl });
+
+        await Assert.ThrowsAsync<JobActionRefusedException>(() => _service.TakeBranchHeadAsync(JobId).WaitAsync(Bound));
+
+        Assert.Empty(_events);
+        Assert.Empty(_stopsBeforeMerge);
+        Assert.Equal(Station.You, Saved.Station);
+    }
+
+    [Fact]
+    public async Task TakeBranchHeadAsync_MergeSent_IsRefusedAndRunsNothing()
+    {
+        Save(Base() with { Station = Station.Deliver, ChangeUrl = ChangeUrl, ChangeNextStep = NextStep, MergeSentAt = DateTimeOffset.UtcNow });
+
+        JobActionRefusedException refusal = await Assert.ThrowsAsync<JobActionRefusedException>(() => _service.TakeBranchHeadAsync(JobId).WaitAsync(Bound));
+
+        Assert.Contains("The merge already went through", refusal.Message);
+        Assert.Empty(_events);
     }
 
     [Fact]

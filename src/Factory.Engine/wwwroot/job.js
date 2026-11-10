@@ -789,6 +789,12 @@
         nodes.push(button('Resync', `${job.id}:resync`, 'button', node => act(node, () => post(jobPath(job.id, '/resync')))), note('Resync brings in the target branch, runs the gate again and pushes.'));
       }
     }
+    if (job.branchMoved) {
+      nodes.push(element('p', 'job-alert', 'The job branch moved outside the factory.'));
+      if (!job.isDeliveryPending) {
+        nodes.push(button('Take branch head', `${job.id}:take-branch-head`, 'button', node => act(node, () => post(jobPath(job.id, '/take-branch-head')))), note('Take branch head brings the new commits into the job and returns it to You for review. Approve then delivers them.'));
+      }
+    }
     nodes.push(...detail.actions.map(action => jobActionBlock(job.id, action)));
     if (isStarting) nodes.push(startingNote());
     if (!job.isDeliveryPending) {

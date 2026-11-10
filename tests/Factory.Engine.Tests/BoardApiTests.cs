@@ -551,6 +551,24 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
+    public async Task TakeBranchHead_ChangeOpenAtDeliver_ReturnsTheJobToYou()
+    {
+        AddJob("take-1", Station.Deliver, job => job with { ChangeUrl = "https://code.test/change/t1", ChangeNextStep = "merge t1" });
+        AddJob("take-2", Station.You, job => job with { ChangeUrl = "https://code.test/change/t2" });
+
+        HttpResponseMessage response = await _client.PostAsync("/api/jobs/take-1/take-branch-head", null);
+        HttpResponseMessage refused = await _client.PostAsync("/api/jobs/take-2/take-branch-head", null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        JsonElement card = await ReadJsonAsync(response);
+        Assert.Equal("You", card.GetProperty("station").GetString());
+        Assert.False(card.GetProperty("branchMoved").GetBoolean());
+        Assert.Contains("outside the factory", card.GetProperty("reason").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal(Station.You, _factory.Host.Store.Load("take-2")!.Station);
+    }
+
+    [Fact]
     public async Task RejectAndRetry_JobAtYou_RejectsThenRestartsFromQueue()
     {
         AddJob("reject-1", Station.You);
@@ -739,6 +757,8 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
         Assert.Contains(".working-label", index);
         Assert.Contains("prefers-reduced-motion", index);
         Assert.Contains("'/merge'", jobScript);
+        Assert.Contains("'/take-branch-head'", jobScript);
+        Assert.Contains("job.branchMoved", index);
         Assert.Contains("window.confirm(", jobScript);
         Assert.Contains("working-label", jobScript);
     }

@@ -40,6 +40,9 @@ public abstract record JobMove
     /// <summary>He asks to bring the moved target branch into the open change and push it.</summary>
     public sealed record Resync : JobMove;
 
+    /// <summary>The deliver script took the commits that came into the job branch from outside the factory. The job returns to You for his review, and the open change stays open.</summary>
+    public sealed record BranchTaken(string Reason) : JobMove;
+
     /// <summary>The deliver script opened or updated the change.</summary>
     public sealed record ChangeOpened(string Url, string NextStep) : JobMove;
 
@@ -111,6 +114,7 @@ public sealed class JobStateMachine
             JobMove.Resume when job.IsOnHold => job with { IsOnHold = false },
             JobMove.Retry when job.IsRejected => Restart(job),
             JobMove.Resync when IsDelivered(job) && job.ChangeUrl is not null => job with { IsDeliveryPending = true, Reason = null },
+            JobMove.BranchTaken taken when IsDelivered(job) && job.ChangeUrl is not null => job with { Station = Station.You, Reason = taken.Reason, ChangeNextStep = null, IsDeliveryPending = false },
             JobMove.ChangeOpened opened when IsActiveAt(job, Station.Deliver) => job with { ChangeUrl = opened.Url, ChangeNextStep = opened.NextStep, IsDeliveryPending = false, Reason = null },
             JobMove.MergeSent sent when IsDelivered(job) && job is { ChangeUrl: not null, ChangeNextStep: not null } => job with { MergeSentAt = sent.At, Reason = null },
             JobMove.MergeUnconfirmed unconfirmed when job is { Station: Station.Deliver, MergeSentAt: not null } => job with { MergeSentAt = null, Reason = unconfirmed.Reason },

@@ -646,6 +646,7 @@ function stationCard(job) {
   if (job.mergeSentAt) card.append(element('p', 'card-kind', 'Merged. Waiting for the code host to confirm.'));
   if (job.isDeliveryPending) card.append(element('p', isWorking(job) ? 'working-label' : 'card-kind', 'Delivering'));
   if (job.targetMoved) card.append(element('p', 'card-alert', 'Target branch moved'));
+  if (job.branchMoved) card.append(element('p', 'card-alert', 'Job branch moved'));
   if (job.reason) card.append(element('p', 'card-note', clientWords(job.reason)));
   if (job.changeUrl) card.append(changeLink(job));
   card.append(...jobAlerts(job), jobFacts(job));

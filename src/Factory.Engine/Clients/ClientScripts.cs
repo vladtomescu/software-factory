@@ -23,6 +23,9 @@ public enum DeliverStep
 {
     Sync,
     Publish,
+
+    /// <summary>Fetches the commits that came into the job branch from outside the factory into the worktree.</summary>
+    Take,
 }
 
 /// <summary>The result of one script call. <see cref="Json"/> is the parsed stdout, or null when stdout is empty, not JSON or not UTF-8; <see cref="JsonError"/> then names the problem. <see cref="WasKilled"/> is true when the time limit ended the script, so no cleanup inside the script ran.</summary>

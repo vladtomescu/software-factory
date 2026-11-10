@@ -78,6 +78,7 @@ public class JobStateMachineTests
         ["Resume"] = new JobMove.Resume(),
         ["Retry"] = new JobMove.Retry(),
         ["Resync"] = new JobMove.Resync(),
+        ["BranchTaken"] = new JobMove.BranchTaken("taken"),
         ["ChangeOpened"] = new JobMove.ChangeOpened("https://host.test/change/1", "Merge it"),
         ["MergeSent"] = new JobMove.MergeSent(DateTimeOffset.UnixEpoch),
         ["MergeUnconfirmed"] = new JobMove.MergeUnconfirmed("still open"),
@@ -148,6 +149,7 @@ public class JobStateMachineTests
         [("DeliverOpenChange", "Resync")] = (Station.Deliver, null, false),
         [("DeliverOpenChange", "Feedback")] = (Station.Build, null, false),
         [("DeliverOpenChange", "MergeSent")] = (Station.Deliver, null, false),
+        [("DeliverOpenChange", "BranchTaken")] = (Station.You, null, false),
 
         [("DeliverMergeSent", "MergeUnconfirmed")] = (Station.Deliver, null, false),
         [("DeliverMergeSent", "ChangeOpened")] = (Station.Deliver, null, false),
@@ -729,6 +731,18 @@ public class JobStateMachineTests
         JobRecord resync = _machine.Apply(opened, new JobMove.Resync());
         Assert.True(resync.IsDeliveryPending);
         Assert.Equal(ChangeUrl, resync.ChangeUrl);
+    }
+
+    [Fact]
+    public void Apply_BranchTaken_ReturnsTheJobToYouWithTheReasonAndKeepsTheChange()
+    {
+        JobRecord moved = _machine.Apply(States["DeliverOpenChange"], new JobMove.BranchTaken("Commits came in."));
+
+        Assert.Equal(Station.You, moved.Station);
+        Assert.Equal("Commits came in.", moved.Reason);
+        Assert.Equal(ChangeUrl, moved.ChangeUrl);
+        Assert.Null(moved.ChangeNextStep);
+        Assert.False(moved.IsDeliveryPending);
     }
 
     [Theory]
