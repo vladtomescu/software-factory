@@ -648,7 +648,7 @@ public sealed class JobActionServiceTests : IDisposable
 
             if (approve)
             {
-                host.Delivery.Approve(JobId);
+                host.Delivery.Post(JobId);
             }
             else
             {

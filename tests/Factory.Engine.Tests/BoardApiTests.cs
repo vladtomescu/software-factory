@@ -325,12 +325,12 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
-    public async Task Approve_JobAtYouWithDeliveryText_MovesToDeliver()
+    public async Task Post_JobAtYouWithDeliveryText_MovesToDeliver()
     {
         string folder = AddJob("approve-1", Station.You);
         File.WriteAllText(Path.Combine(folder, "delivery.json"), DeliveryText);
 
-        HttpResponseMessage response = await _client.PostAsync("/api/jobs/approve-1/approve", null);
+        HttpResponseMessage response = await _client.PostAsync("/api/jobs/approve-1/post", null);
 
         JsonElement card = await ReadJsonAsync(response);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -339,19 +339,19 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
-    public async Task Approve_RefusedByTheEngine_ReturnsConflictWithMessage()
+    public async Task Post_RefusedByTheEngine_ReturnsConflictWithMessage()
     {
         AddJob("approve-2", Station.You);
         AddJob("approve-3", Station.Build);
 
-        HttpResponseMessage noDelivery = await _client.PostAsync("/api/jobs/approve-2/approve", null);
-        HttpResponseMessage wrongStation = await _client.PostAsync("/api/jobs/approve-3/approve", null);
+        HttpResponseMessage noDelivery = await _client.PostAsync("/api/jobs/approve-2/post", null);
+        HttpResponseMessage wrongStation = await _client.PostAsync("/api/jobs/approve-3/post", null);
 
         Assert.Equal(HttpStatusCode.Conflict, noDelivery.StatusCode);
         Assert.Contains("delivery.json", (await ReadJsonAsync(noDelivery)).GetProperty("error").GetString());
         Assert.Equal(HttpStatusCode.Conflict, wrongStation.StatusCode);
-        Assert.Contains("approve", (await ReadJsonAsync(wrongStation)).GetProperty("error").GetString(), StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/api/jobs/nope/approve", null)).StatusCode);
+        Assert.Contains("post", (await ReadJsonAsync(wrongStation)).GetProperty("error").GetString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/api/jobs/nope/post", null)).StatusCode);
     }
 
     [Fact]
@@ -368,46 +368,99 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
-    public async Task HoldThenResume_JobAtYou_RefusesDecisionsUntilResume()
+    public async Task KeepLocalThenBackToReview_JobAtYou_RefusesFeedbackUntilBackToReview()
     {
         AddJob("hold-1", Station.You);
 
-        HttpResponseMessage held = await _client.PostAsync("/api/jobs/hold-1/hold", null);
-        HttpResponseMessage approve = await _client.PostAsync("/api/jobs/hold-1/approve", null);
+        HttpResponseMessage kept = await _client.PostAsync("/api/jobs/hold-1/keep-local", null);
         HttpResponseMessage feedback = await PostJsonAsync("/api/jobs/hold-1/feedback", new { text = "change it" });
-        HttpResponseMessage resumed = await _client.PostAsync("/api/jobs/hold-1/resume", null);
+        HttpResponseMessage back = await _client.PostAsync("/api/jobs/hold-1/back-to-review", null);
 
-        Assert.Equal(HttpStatusCode.OK, held.StatusCode);
-        Assert.True((await ReadJsonAsync(held)).GetProperty("isOnHold").GetBoolean());
-        Assert.Equal(HttpStatusCode.Conflict, approve.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, kept.StatusCode);
+        Assert.True((await ReadJsonAsync(kept)).GetProperty("isKeptLocal").GetBoolean());
         Assert.Equal(HttpStatusCode.Conflict, feedback.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
-        Assert.False((await ReadJsonAsync(resumed)).GetProperty("isOnHold").GetBoolean());
+        Assert.Equal(HttpStatusCode.OK, back.StatusCode);
+        Assert.False((await ReadJsonAsync(back)).GetProperty("isKeptLocal").GetBoolean());
         Assert.Equal(Station.You, _factory.Host.Store.Load("hold-1")!.Station);
     }
 
     [Fact]
-    public async Task HoldAndResume_WrongStateOrUnknownJob_AreRefused()
+    public async Task Post_JobKeptLocal_MovesToDeliverInOneClick()
+    {
+        string folder = AddJob("kept-1", Station.You, job => job with { IsKeptLocal = true });
+        File.WriteAllText(Path.Combine(folder, "delivery.json"), DeliveryText);
+
+        HttpResponseMessage response = await _client.PostAsync("/api/jobs/kept-1/post", null);
+
+        JsonElement card = await ReadJsonAsync(response);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("Deliver", card.GetProperty("station").GetString());
+        Assert.True(card.GetProperty("isDeliveryPending").GetBoolean());
+        Assert.False(card.GetProperty("isKeptLocal").GetBoolean());
+    }
+
+    [Fact]
+    public async Task GetState_JobWithSpecAndRuns_ShowsItsFactsAndTodaysCost()
+    {
+        string folder = AddJob("facts-1", Station.You);
+        File.WriteAllText(Path.Combine(folder, "spec.md"), "RISK: low\nSIZE: M\nHOURS: 2\n");
+        string now = DateTimeOffset.Now.ToString("O");
+        File.WriteAllText(Path.Combine(folder, "runs.jsonl"), $$"""
+            {"at":"{{now}}","agent":"builder","durationMilliseconds":1800000,"estimatedCostUsd":1.5}
+            {"at":"2020-01-01T10:00:00+00:00","agent":"verifier","durationMilliseconds":1800000,"estimatedCostUsd":0.25}
+
+            """);
+
+        JsonElement state = await ReadJsonAsync(await _client.GetAsync("/api/state"));
+
+        JsonElement card = state.GetProperty("jobs").EnumerateArray().Single(job => job.GetProperty("id").GetString() == "facts-1");
+        Assert.Equal("low", card.GetProperty("risk").GetString());
+        Assert.Equal("M", card.GetProperty("size").GetString());
+        Assert.Equal(2, card.GetProperty("estimatedHours").GetDouble());
+        Assert.Equal(1.0, card.GetProperty("actualHours").GetDouble(), precision: 6);
+        Assert.Equal(1.75m, card.GetProperty("costUsd").GetDecimal());
+        Assert.Equal(2, card.GetProperty("runCount").GetInt32());
+        Assert.Equal(JsonValueKind.String, card.GetProperty("startedAt").ValueKind);
+        Assert.Equal(1.5m, state.GetProperty("costTodayUsd").GetDecimal());
+    }
+
+    [Fact]
+    public async Task GetState_JobFileWrittenWithOnHold_ShowsAsKeptLocal()
+    {
+        string folder = AddJob("legacy-1", Station.You);
+        string path = Path.Combine(folder, "job.json");
+        File.WriteAllText(path, File.ReadAllText(path).Replace("\"IsKeptLocal\": false", "\"IsOnHold\": true", StringComparison.Ordinal));
+        Assert.Contains("\"IsOnHold\": true", File.ReadAllText(path), StringComparison.Ordinal);
+
+        JsonElement state = await ReadJsonAsync(await _client.GetAsync("/api/state"));
+
+        JsonElement card = state.GetProperty("jobs").EnumerateArray().Single(job => job.GetProperty("id").GetString() == "legacy-1");
+        Assert.True(card.GetProperty("isKeptLocal").GetBoolean());
+        Assert.False(card.GetProperty("waitsOnReader").GetBoolean());
+    }
+
+    [Fact]
+    public async Task KeepLocalAndBackToReview_WrongStateOrUnknownJob_AreRefused()
     {
         AddJob("hold-2", Station.Build);
         AddJob("hold-3", Station.You);
 
-        HttpResponseMessage holdAtBuild = await _client.PostAsync("/api/jobs/hold-2/hold", null);
-        HttpResponseMessage resumeNotHeld = await _client.PostAsync("/api/jobs/hold-3/resume", null);
+        HttpResponseMessage holdAtBuild = await _client.PostAsync("/api/jobs/hold-2/keep-local", null);
+        HttpResponseMessage resumeNotHeld = await _client.PostAsync("/api/jobs/hold-3/back-to-review", null);
 
         Assert.Equal(HttpStatusCode.Conflict, holdAtBuild.StatusCode);
-        Assert.Contains("Hold", (await ReadJsonAsync(holdAtBuild)).GetProperty("error").GetString());
+        Assert.Contains("KeepLocal", (await ReadJsonAsync(holdAtBuild)).GetProperty("error").GetString());
         Assert.Equal(HttpStatusCode.Conflict, resumeNotHeld.StatusCode);
-        Assert.False(_factory.Host.Store.Load("hold-2")!.IsOnHold);
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/api/jobs/nope/hold", null)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/api/jobs/nope/resume", null)).StatusCode);
+        Assert.False(_factory.Host.Store.Load("hold-2")!.IsKeptLocal);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/api/jobs/nope/keep-local", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/api/jobs/nope/back-to-review", null)).StatusCode);
     }
 
     [Fact]
     public async Task GetState_HeldAndParkedJobs_CountOnlyWhatNeedsTheReader()
     {
         AddJob("wait-1", Station.You);
-        AddJob("wait-2", Station.You, job => job with { IsOnHold = true });
+        AddJob("wait-2", Station.You, job => job with { IsKeptLocal = true });
         AddJob("wait-3", Station.Build, job => job with { ParkedFor = ParkReason.Question, Reason = "Which one?" });
         AddJob("wait-4", Station.Queue, job => job with { ParkedFor = ParkReason.Blocker, Reason = "Waits." });
 
@@ -914,15 +967,15 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
         string folder = AddJob("origin-1", Station.You);
         File.WriteAllText(Path.Combine(folder, "delivery.json"), DeliveryText);
 
-        HttpResponseMessage foreign = await SendAsync(HttpMethod.Post, "/api/jobs/origin-1/approve", ("Origin", "http://evil.test"));
-        HttpResponseMessage nullOrigin = await SendAsync(HttpMethod.Post, "/api/jobs/origin-1/approve", ("Origin", "null"));
-        HttpResponseMessage otherPort = await SendAsync(HttpMethod.Post, "/api/jobs/origin-1/approve", ("Origin", "http://localhost:9"));
-        HttpResponseMessage crossSite = await SendAsync(HttpMethod.Post, "/api/jobs/origin-1/approve", ("Sec-Fetch-Site", "cross-site"));
+        HttpResponseMessage foreign = await SendAsync(HttpMethod.Post, "/api/jobs/origin-1/post", ("Origin", "http://evil.test"));
+        HttpResponseMessage nullOrigin = await SendAsync(HttpMethod.Post, "/api/jobs/origin-1/post", ("Origin", "null"));
+        HttpResponseMessage otherPort = await SendAsync(HttpMethod.Post, "/api/jobs/origin-1/post", ("Origin", "http://localhost:9"));
+        HttpResponseMessage crossSite = await SendAsync(HttpMethod.Post, "/api/jobs/origin-1/post", ("Sec-Fetch-Site", "cross-site"));
 
         Assert.All([foreign, nullOrigin, otherPort, crossSite], response => Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode));
         Assert.Equal(Station.You, _factory.Host.Store.Load("origin-1")!.Station);
 
-        HttpResponseMessage own = await SendAsync(HttpMethod.Post, "/api/jobs/origin-1/approve", ("Origin", "http://localhost"), ("Sec-Fetch-Site", "same-origin"));
+        HttpResponseMessage own = await SendAsync(HttpMethod.Post, "/api/jobs/origin-1/post", ("Origin", "http://localhost"), ("Sec-Fetch-Site", "same-origin"));
         Assert.Equal(HttpStatusCode.OK, own.StatusCode);
     }
 

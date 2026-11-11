@@ -27,6 +27,24 @@ public sealed class JobStoreTests : IDisposable
     }
 
     [Fact]
+    public void Load_JobFileWrittenWithOnHold_LoadsAsKeptLocalAndSavesTheNewName()
+    {
+        JobStore store = new(_root);
+        string folder = Path.Combine(_root, "job-1");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, JobStore.JobFileName), """{ "Id": "job-1", "TicketId": "t-1", "TicketUrl": "https://tracker.test/1", "Station": "You", "IsOnHold": true }""");
+
+        JobRecord job = store.Load("job-1")!;
+        store.Save(job);
+
+        Assert.True(job.IsKeptLocal);
+        string saved = File.ReadAllText(Path.Combine(folder, JobStore.JobFileName));
+        Assert.Contains("\"IsKeptLocal\": true", saved, StringComparison.Ordinal);
+        Assert.DoesNotContain("IsOnHold", saved, StringComparison.Ordinal);
+        Assert.True(store.Load("job-1")!.IsKeptLocal);
+    }
+
+    [Fact]
     public async Task Save_ReaderHoldsTheJobFileDuringTheSave_WaitsAndReplacesIt()
     {
         JobStore store = new(_root);
@@ -144,7 +162,7 @@ public sealed class JobStoreTests : IDisposable
         Assert.Equal(2, root.GetProperty("round").GetInt32());
         Assert.Equal("Question", root.GetProperty("parkedFor").GetString());
         Assert.True(root.GetProperty("mergeSent").GetBoolean());
-        Assert.False(root.GetProperty("onHold").GetBoolean());
+        Assert.False(root.GetProperty("keptLocal").GetBoolean());
         Assert.True(root.GetProperty("at").GetDateTimeOffset() <= DateTimeOffset.UtcNow);
     }
 

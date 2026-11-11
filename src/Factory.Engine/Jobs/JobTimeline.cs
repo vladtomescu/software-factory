@@ -49,11 +49,11 @@ public static class JobTimeline
         store.AppendText(jobId, FileName, JsonSerializer.Serialize(line, LineOptions) + "\n");
     }
 
-    private sealed record StateLine(DateTimeOffset At, string Kind, Station Station, int Round, ParkReason? ParkedFor, bool OnHold, bool Rejected, bool DeliveryPending, bool MergeSent, bool Released)
+    private sealed record StateLine(DateTimeOffset At, string Kind, Station Station, int Round, ParkReason? ParkedFor, bool KeptLocal, bool Rejected, bool DeliveryPending, bool MergeSent, bool Released)
     {
         public static StateLine Of(JobRecord job, DateTimeOffset at)
         {
-            return new StateLine(at, StateKind, job.Station, job.Round, job.ParkedFor, job.IsOnHold, job.IsRejected, job.IsDeliveryPending, job.MergeSentAt is not null, job.IsReleased);
+            return new StateLine(at, StateKind, job.Station, job.Round, job.ParkedFor, job.IsKeptLocal, job.IsRejected, job.IsDeliveryPending, job.MergeSentAt is not null, job.IsReleased);
         }
     }
 

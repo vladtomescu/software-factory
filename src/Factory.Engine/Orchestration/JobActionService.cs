@@ -172,13 +172,13 @@ public sealed class JobActionService
         }
     }
 
-    /// <summary>Tells whether an action of the job still runs its start script. Merge and Approve wait until it ends.</summary>
+    /// <summary>Tells whether an action of the job still runs its start script. Merge and Post wait until it ends.</summary>
     public bool IsStarting(string jobId)
     {
         return _config.JobActions.Any(action => ReadMarker(jobId, action) is { IsStarting: true });
     }
 
-    /// <summary>Stops every running action of a job, wherever the job stands, before Merge or Approve goes ahead.</summary>
+    /// <summary>Stops every running action of a job, wherever the job stands, before Merge or Post goes ahead.</summary>
     /// <exception cref="JobActionRefusedException">An action still starts, or a stop script failed. Its marker stays, and nothing goes ahead.</exception>
     public async Task StopForJobAsync(string jobId, CancellationToken cancellationToken = default)
     {

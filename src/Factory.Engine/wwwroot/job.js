@@ -27,7 +27,7 @@
   const MAX_IMAGES = 10;
   const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
-  const { element, post, clientWords, capitalize, isWebAddress, waitsOnReader, waitsForMerge, isWorking } = window.board;
+  const { element, post, clientWords, capitalize, isWebAddress, waitsOnReader, waitsForMerge, isWorking, stationLabel, jobNumbers } = window.board;
 
   const drafts = new Map();
   const imageDrafts = new Map();
@@ -232,7 +232,7 @@
   function proofNote(criteria) {
     const { total, failed, unverified } = countProof(criteria);
     if (failed > 0) return `${failed} of ${total} ${criteriaWord(total)} failed. Read the evidence before you decide.`;
-    if (unverified > 0) return `${unverified} of ${total} ${criteriaWord(total)} ${unverified === 1 ? 'has' : 'have'} no proof. Check them before you approve.`;
+    if (unverified > 0) return `${unverified} of ${total} ${criteriaWord(total)} ${unverified === 1 ? 'has' : 'have'} no proof. Check them before you post.`;
     return total > 0 ? `All ${total} ${criteriaWord(total)} have proof.` : null;
   }
 
@@ -247,7 +247,7 @@
 
   /** The board has no criteria in its state, so this fills each job's slot on its card. A job's text changes only with a new run. */
   async function fillCardProofs(state) {
-    await Promise.all(state.jobs.filter(job => job.station === 'You' && !job.parkedFor && !job.isRejected && !job.isOnHold).map(async job => {
+    await Promise.all(state.jobs.filter(job => job.station === 'You' && !job.parkedFor && !job.isRejected && !job.isKeptLocal).map(async job => {
       const key = `${job.id}/${job.round}/${job.runCount}`;
       if (!cardProofs.has(key)) cardProofs.set(key, await readCardProof(job));
       const criteria = cardProofs.get(key);
@@ -638,7 +638,7 @@
     return block;
   }
 
-  /** Merge, Approve and Feedback wait while a job action starts, because its start script still works in the worktree. */
+  /** Merge, Post and Feedback wait while a job action starts, because its start script still works in the worktree. */
   function isTestingStarting(actions) {
     return actions.some(action => action.isStarting);
   }
@@ -673,35 +673,46 @@
     return block;
   }
 
-  /** Approve, Hold and Reject stay in reach while the panel scrolls. */
-  function decideBlock(job, delivery, isStarting) {
-    const approve = button('Approve', `${job.id}:approve`, 'button approve', node => act(node, () => post(jobPath(job.id, '/approve'))));
-    approve.disabled = !delivery || isStarting;
-    const hold = button('Hold', `${job.id}:hold`, 'button hold', node => act(node, () => post(jobPath(job.id, '/hold'))));
-    hold.disabled = isStarting;
+  function postButton(job, delivery, isStarting) {
+    const postNode = button('Post', `${job.id}:post`, 'button primary-decision', node => act(node, () => post(jobPath(job.id, '/post'))));
+    postNode.disabled = !delivery || isStarting;
+    return postNode;
+  }
+
+  function rejectButton(job, isStarting) {
     const reject = button('Reject', `${job.id}:reject`, 'button reject', node => {
       if (window.confirm('Reject this job? This removes its worktree and ends the job.')) {
         act(node, () => post(jobPath(job.id, '/reject')));
       }
     });
     reject.disabled = isStarting;
+    return reject;
+  }
+
+  function postText(delivery) {
+    return delivery
+      ? `Post makes one commit, one push and one ${names().change}, with the text on this page.`
+      : 'Post stays off, because the job has no complete delivery text.';
+  }
+
+  /** Post, Keep local and Reject stay in reach while the panel scrolls. */
+  function decideBlock(job, delivery, isStarting) {
+    const keepLocal = button('Keep local', `${job.id}:keep-local`, 'button quiet-decision', node => act(node, () => post(jobPath(job.id, '/keep-local'))));
+    keepLocal.disabled = isStarting;
     const row = element('div', 'decide-row');
-    row.append(approve, hold, reject);
-    const approveText = delivery
-      ? `Approve makes one commit, one push and one ${names().change}, with the text on this page.`
-      : 'Approve stays off, because the job has no complete delivery text.';
+    row.append(postButton(job, delivery, isStarting), keepLocal, rejectButton(job, isStarting));
     const block = element('div', 'decide');
-    block.append(row, element('p', '', `${approveText} Hold keeps the job as it is until you resume it. Reject removes the worktree and ends the job. Nothing goes out.`));
+    block.append(row, element('p', '', `${postText(delivery)} Keep local moves the finished job to "Finished, not posted" on this machine. Reject removes the worktree and ends the job. Nothing goes out.`));
     return block;
   }
 
-  /** A held job keeps its worktree, branch and proofs. Resume returns it to your decision. */
-  function resumeBlock(job) {
-    const resume = button('Resume', `${job.id}:resume`, 'button hold', node => act(node, () => post(jobPath(job.id, '/resume'))));
+  /** A job kept local keeps its worktree, branch and proofs, and nothing reached the code host. Post sends it in one click; Back to review returns it to your decision. */
+  function keptLocalBlock(job, delivery, isStarting) {
+    const back = button('Back to review', `${job.id}:back-to-review`, 'button quiet-decision', node => act(node, () => post(jobPath(job.id, '/back-to-review'))));
     const row = element('div', 'decide-row');
-    row.append(resume);
+    row.append(postButton(job, delivery, isStarting), back, rejectButton(job, isStarting));
     const block = element('div', 'decide');
-    block.append(row, element('p', '', 'The job is on hold. Resume brings back Approve, Feedback and Reject.'));
+    block.append(row, element('p', '', `The job is finished and kept on this machine. ${postText(delivery)} The sync and the gate run again first. Back to review brings back Feedback.`));
     return block;
   }
 
@@ -710,9 +721,9 @@
     const nodes = [];
     if (job.changeUrl) nodes.push(changeLink(job));
     nodes.push(...detail.actions.map(action => jobActionBlock(job.id, action)));
-    if (job.isOnHold) return [...nodes, resumeBlock(job)];
     const isStarting = isTestingStarting(detail.actions);
     if (isStarting) nodes.push(startingNote());
+    if (job.isKeptLocal) return [...nodes, keptLocalBlock(job, delivery, isStarting)];
     nodes.push(feedbackPart(job, { isStarting }), decideBlock(job, delivery, isStarting));
     return nodes;
   }
@@ -763,7 +774,7 @@
   /** His Merge click runs the command below through the client's merge script. A refusal shows in the box. A merge that went through marks the job, and the page then waits for the code host. */
   function mergeNodes(job, isStarting) {
     const { change } = names();
-    const merge = button('Merge', `${job.id}:merge`, 'button approve', node => {
+    const merge = button('Merge', `${job.id}:merge`, 'button primary-decision', node => {
       if (window.confirm(`Merge this ${change} now? The engine runs the command below, for this one ${change}.`)) {
         act(node, () => post(jobPath(job.id, '/merge')));
       }
@@ -780,7 +791,7 @@
     if (job.mergeSentAt) return [note('Merged. Waiting for the code host to confirm.'), ...(job.changeUrl ? [changeLink(job)] : [])];
     const nodes = [];
     const isStarting = isTestingStarting(detail.actions);
-    if (job.isDeliveryPending) nodes.push(note('The engine delivers this job now.'));
+    if (job.isDeliveryPending) nodes.push(note('The engine posts this job now.'));
     if (job.changeUrl) nodes.push(changeLink(job));
     if (job.changeNextStep) nodes.push(...nextStepNodes(job, isStarting));
     if (job.targetMoved) {
@@ -792,13 +803,13 @@
     if (job.branchMoved) {
       nodes.push(element('p', 'job-alert', 'The job branch moved outside the factory.'));
       if (!job.isDeliveryPending) {
-        nodes.push(button('Take branch head', `${job.id}:take-branch-head`, 'button', node => act(node, () => post(jobPath(job.id, '/take-branch-head')))), note('Take branch head brings the new commits into the job and returns it to You for review. Approve then delivers them.'));
+        nodes.push(button('Take branch head', `${job.id}:take-branch-head`, 'button', node => act(node, () => post(jobPath(job.id, '/take-branch-head')))), note('Take branch head brings the new commits into the job and returns it to You for review. Post then sends them out.'));
       }
     }
     nodes.push(...detail.actions.map(action => jobActionBlock(job.id, action)));
     if (isStarting) nodes.push(startingNote());
     if (!job.isDeliveryPending) {
-      nodes.push(feedbackPart(job, { label: 'Send back', sendLabel: 'Send back', explanation: `Send back returns the job to Build with a fresh round budget. The ${names().change} stays open, and your next Approve updates it.`, isStarting }));
+      nodes.push(feedbackPart(job, { label: 'Send back', sendLabel: 'Send back', explanation: `Send back returns the job to Build with a fresh round budget. The ${names().change} stays open, and your next Post updates it.`, isStarting }));
     }
     return nodes;
   }
@@ -831,7 +842,7 @@
   function decisionPanel(detail, delivery, criteria) {
     const job = detail.job;
     const atYou = job.station === 'You' && !job.parkedFor && !job.isRejected;
-    const title = atYou ? (job.isOnHold ? 'On hold' : 'Your decision') : 'State';
+    const title = atYou ? (job.isKeptLocal ? 'Finished, not posted' : 'Your decision') : 'State';
     const panel = element('aside', waitsOnReader(job) ? 'panel panel-waits' : 'panel');
     panel.setAttribute('aria-label', title);
     panel.append(element('h3', 'panel-title', title));
@@ -971,7 +982,7 @@
   function deliverySection(jobId, delivery) {
     const { change } = names();
     const field = (label, text) => [element('p', 'sub', label), element('p', 'exact', text)];
-    return part(jobId, 'Commit and text', hint(delivery ? 'Ready for Approve' : 'Not written yet', delivery ? 'proof' : null), () => {
+    return part(jobId, 'Commit and text', hint(delivery ? 'Ready for Post' : 'Not written yet', delivery ? 'proof' : null), () => {
       if (!delivery) return [note('The job has no delivery text yet.')];
       return [
         ...field('Commit message', delivery.commitMessage),
@@ -1090,11 +1101,11 @@
     const header = element('header', 'job-head');
     const facts = element('p', 'job-facts');
     const ticketLabel = `${capitalize(names().ticket)} ${job.ticketId}`;
-    facts.append(element('span', waitsOnReader(job) ? 'here-fact' : isWorking(job) ? 'working-label' : '', `At ${job.station}`));
+    facts.append(element('span', waitsOnReader(job) ? 'here-fact' : isWorking(job) ? 'working-label' : '', `At ${stationLabel(job.station)}`));
     facts.append(isWebAddress(job.ticketUrl) ? externalLink(job.ticketUrl, ticketLabel) : element('span', '', ticketLabel));
     if (job.round > 0) facts.append(element('span', '', `Round ${job.round} of ${window.board.state.rounds}`));
     facts.append(element('span', '', `Touches ${job.runCount}`));
-    header.append(element('h2', 'job-title', job.title), facts);
+    header.append(element('h2', 'job-title', job.title), facts, jobNumbers(job, 'job-facts job-numbers'));
     if (criteria.length > 0) {
       const proof = element('div', 'job-proof');
       proof.append(...proofNodes(criteria, true));
@@ -1335,7 +1346,7 @@
       .job-diff-hunk { background: var(--raised); color: var(--dust); }
       .job-diff-meta { background: var(--raised); font-weight: 600; }
 
-      /* The decision panel. Its bottom padding moves to its last part, because the Approve row must reach the bottom edge to stick there. */
+      /* The decision panel. Its bottom padding moves to its last part, because the Post row must reach the bottom edge to stick there. */
       .panel {
         grid-column: 2; grid-row: 1; position: sticky; top: 14px; max-height: calc(100vh - 28px); overflow-y: auto;
         padding: 18px 18px 0; border: 1px solid var(--line); border-radius: 14px; background: var(--floor);
@@ -1423,14 +1434,14 @@
         border-top: 1px solid var(--line); border-radius: 0 0 13px 13px; background: var(--raised);
       }
       .decide-row { display: flex; gap: 10px; }
-      .approve {
+      .primary-decision {
         flex: 1 1 auto; min-height: 48px; border-color: var(--chalk); background: var(--chalk); color: var(--night);
         font: 600 19px/1 var(--display);
       }
-      .approve:hover { border-color: var(--dust); background: var(--dust); }
-      .approve:disabled:hover { background: var(--chalk); }
-      .hold { min-height: 48px; border-color: var(--line); color: var(--dust); }
-      .hold:hover { border-color: var(--dust); color: var(--chalk); }
+      .primary-decision:hover { border-color: var(--dust); background: var(--dust); }
+      .primary-decision:disabled:hover { background: var(--chalk); }
+      .quiet-decision { min-height: 48px; border-color: var(--line); color: var(--dust); }
+      .quiet-decision:hover { border-color: var(--dust); color: var(--chalk); }
       .reject { min-height: 48px; border-color: var(--alarm); color: var(--alarm); }
       .reject:hover { background: var(--alarm-floor); }
       .decide p { margin-top: 8px; color: var(--dust); font-size: 13px; line-height: 1.35; }

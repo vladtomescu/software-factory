@@ -2,7 +2,7 @@ using Microsoft.Extensions.Primitives;
 
 namespace Factory.Engine.Board;
 
-/// <summary>Keeps the board for the browser tab of its owner. A request must name a loopback host, so a page that points a foreign name at 127.0.0.1 gets nothing. An action request, any method that changes state, must also come from the board's own origin. No page may show the board in a frame, so a foreign page cannot trick a click on Approve.</summary>
+/// <summary>Keeps the board for the browser tab of its owner. A request must name a loopback host, so a page that points a foreign name at 127.0.0.1 gets nothing. An action request, any method that changes state, must also come from the board's own origin. No page may show the board in a frame, so a foreign page cannot trick a click on Post.</summary>
 /// <remarks>A request without an Origin header passes, because a browser always sends one on a cross-origin action and a script on this machine is not the threat. A browser that sends Sec-Fetch-Site must say same-origin or none.</remarks>
 public static class OriginGuard
 {

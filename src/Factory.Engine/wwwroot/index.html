@@ -401,6 +401,8 @@
 
   .bay .card-facts { flex-direction: column; }
 
+  .bay-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+
   .bay-reason { font-size: 15px; max-width: 62ch; overflow-wrap: anywhere; white-space: pre-wrap; }
 
   /* Narrow screens: what waits on the reader comes first, and empty stations shrink to one row. */
@@ -463,6 +465,10 @@
       <dt>Questions before You</dt>
       <dd id="questions-before-you">0</dd>
     </div>
+    <div class="gauge" title="Estimated cost of every job run that ended today">
+      <dt>Cost today</dt>
+      <dd id="cost-today">$0.00</dd>
+    </div>
   </dl>
   <nav id="panel-links" class="panel-links" aria-label="Panels"></nav>
   <div class="queue-control">
@@ -494,11 +500,14 @@
 const DEFAULT_BOARD_TITLE = 'Factory board';
 const POLL_MILLISECONDS = 3000;
 const STATIONS = ['Queue', 'Spec', 'Build', 'Verify', 'Review', 'You', 'Deliver'];
+/** The column names that differ from the engine's station names. */
+const STATION_LABELS = { Deliver: 'Posted, not merged' };
 const AGENT_STATIONS = ['Spec', 'Build', 'Verify', 'Review'];
 const FINDINGS_PAUSE_PREFIX = 'The findings run waits for a usage limit or a login';
 
 let boardState = null;
 let lastStateText = null;
+let lastRenderMinute = null;
 let engineUnreachable = false;
 
 function element(tag, className, text) {
@@ -540,6 +549,10 @@ async function post(path, body) {
   return reply;
 }
 
+function stationLabel(station) {
+  return STATION_LABELS[station] ?? station;
+}
+
 function isAtWork(job) {
   return !job.parkedFor && !job.isRejected && !job.fault && AGENT_STATIONS.includes(job.station);
 }
@@ -558,7 +571,7 @@ function isWorking(job) {
   return isAtWork(job) || job.isDeliveryPending || (job.station === 'Merged' && job.isWrappingUp && !job.problem);
 }
 
-/** The engine decides which jobs need his action now. A held job waits on nobody. */
+/** The engine decides which jobs need his action now. A job kept local waits on nobody. */
 function waitsOnReader(job) {
   return job.waitsOnReader;
 }
@@ -573,9 +586,9 @@ function isBlocked(job) {
   return Boolean(job.parkedFor) && !job.isRejected && !parkedForReader(job);
 }
 
-/** A job at You or a parked job that waits on him. A held job leaves the line for the On hold tab. */
+/** A job at You or a parked job that waits on him. A job kept local leaves the line for the "Finished, not posted" tab. */
 function standsAt(job, station) {
-  if (job.isRejected || job.isOnHold) return false;
+  if (job.isRejected || job.isKeptLocal) return false;
   if (station === 'You' && parkedForReader(job)) return true;
   return !job.parkedFor && job.station === station;
 }
@@ -587,7 +600,7 @@ function progressBar(job) {
   bar.setAttribute('aria-valuemin', '1');
   bar.setAttribute('aria-valuemax', String(STATIONS.length));
   bar.setAttribute('aria-valuenow', String(index + 1));
-  bar.setAttribute('aria-label', `At ${job.station}, station ${index + 1} of ${STATIONS.length}`);
+  bar.setAttribute('aria-label', `At ${stationLabel(job.station)}, station ${index + 1} of ${STATIONS.length}`);
   STATIONS.forEach((_, step) => {
     const kind = step < index ? 'passed' : step === index ? (isAtWork(job) ? 'working' : 'here') : '';
     bar.append(element('i', kind));
@@ -617,6 +630,41 @@ function jobFacts(job) {
   return facts;
 }
 
+function hoursText(hours) {
+  return `${hours.toFixed(1)} h`;
+}
+
+function costText(usd) {
+  return `$${Number(usd).toFixed(2)}`;
+}
+
+/** Elapsed time from the job's first timeline line to its merge or rejection, or to now while it is open. */
+function elapsedText(job) {
+  if (!job.startedAt) return null;
+  const end = job.endedAt ? Date.parse(job.endedAt) : Date.now();
+  const minutes = Math.max(0, Math.floor((end - Date.parse(job.startedAt)) / 60000));
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  if (days > 0) return `${days} d ${hours} h`;
+  return hours > 0 ? `${hours} h ${minutes % 60} min` : `${minutes} min`;
+}
+
+/** The card's numbers: risk, size, estimated against actual hours, cost and elapsed time. A job with no spec yet shows only cost and elapsed time. */
+function jobNumbers(job, className = 'card-facts card-numbers') {
+  const line = element('p', className);
+  const hasSpec = Boolean(job.risk || job.size) || job.estimatedHours != null;
+  if (job.risk) line.append(element('span', '', `Risk ${job.risk}`));
+  if (job.size) line.append(element('span', '', `Size ${job.size}`));
+  if (hasSpec) {
+    const estimate = job.estimatedHours != null ? `${hoursText(job.estimatedHours)} estimated, ` : '';
+    line.append(element('span', '', `${estimate}${hoursText(job.actualHours)} actual`));
+  }
+  line.append(element('span', '', costText(job.costUsd)));
+  const elapsed = elapsedText(job);
+  if (elapsed) line.append(element('span', '', `Elapsed ${elapsed}`));
+  return line;
+}
+
 function jobAlerts(job) {
   return [job.problem, job.fault].filter(Boolean).map(text => element('p', 'card-alert', clientWords(text)));
 }
@@ -642,14 +690,14 @@ function stationCard(job) {
   const card = element('article', 'card');
   card.append(ticketTag(job), jobTitle(job), job.station === 'You' ? proofSlot(job) : progressBar(job));
   if (isAtWork(job)) card.append(element('p', 'working-label', 'Agent at work'));
-  if (waitsForMerge(job)) card.append(element('p', 'card-waits', 'Waits for your merge'));
+  if (waitsForMerge(job)) card.append(element('p', 'card-waits', `The ${boardState.displayNames.change} waits for your Merge click`));
   if (job.mergeSentAt) card.append(element('p', 'card-kind', 'Merged. Waiting for the code host to confirm.'));
-  if (job.isDeliveryPending) card.append(element('p', isWorking(job) ? 'working-label' : 'card-kind', 'Delivering'));
+  if (job.isDeliveryPending) card.append(element('p', isWorking(job) ? 'working-label' : 'card-kind', 'Posting'));
   if (job.targetMoved) card.append(element('p', 'card-alert', 'Target branch moved'));
   if (job.branchMoved) card.append(element('p', 'card-alert', 'Job branch moved'));
   if (job.reason) card.append(element('p', 'card-note', clientWords(job.reason)));
   if (job.changeUrl) card.append(changeLink(job));
-  card.append(...jobAlerts(job), jobFacts(job));
+  card.append(...jobAlerts(job), jobFacts(job), jobNumbers(job));
   if (job.station === 'Queue') card.append(runNextControl(job));
   return card;
 }
@@ -730,7 +778,7 @@ function readerCard(job) {
   if (need) card.append(need);
   const facts = jobFacts(job);
   facts.prepend(element('span', '', `Stopped at ${job.station}`));
-  card.append(...jobAlerts(job), facts);
+  card.append(...jobAlerts(job), facts, jobNumbers(job));
   if (canTryAgain(job)) card.append(tryAgainControl(job));
   return card;
 }
@@ -762,17 +810,32 @@ function mergedItem(job) {
   return item;
 }
 
-/** A held job keeps its worktree, branch and proofs. Resume returns it to You. */
-function heldCard(job) {
-  const resume = element('button', 'button card-above', 'Resume');
-  resume.type = 'button';
-  resume.dataset.key = `resume:${job.id}`;
-  resume.addEventListener('click', () => act(resume, () => post(`/api/jobs/${encodeURIComponent(job.id)}/resume`)));
-  const why = bayColumn(element('p', 'card-kind', 'On hold'));
+function jobButton(label, job, path) {
+  const button = element('button', 'button card-above', label);
+  button.type = 'button';
+  button.dataset.key = `${path}:${job.id}`;
+  button.addEventListener('click', () => act(button, () => post(`/api/jobs/${encodeURIComponent(job.id)}/${path}`)));
+  return button;
+}
+
+/** A finished job he keeps on his machine: nothing reached the code host. Post sends it out in one click, Back to review returns it to You. Reject asks first, because it removes the worktree. */
+function keptLocalCard(job) {
+  const reject = element('button', 'button card-above', 'Reject');
+  reject.type = 'button';
+  reject.dataset.key = `reject:${job.id}`;
+  reject.disabled = Boolean(job.changeUrl);
+  reject.addEventListener('click', () => {
+    if (window.confirm('Reject this job? This removes its worktree and ends the job.')) {
+      act(reject, () => post(`/api/jobs/${encodeURIComponent(job.id)}/reject`));
+    }
+  });
+  const why = bayColumn(element('p', 'card-kind', 'Finished, not posted'));
   if (job.changeUrl) why.append(changeLink(job));
   why.append(...jobAlerts(job));
+  const buttons = element('div', 'bay-buttons');
+  buttons.append(jobButton('Post', job, 'post'), jobButton('Back to review', job, 'back-to-review'), reject);
   const bay = element('article', 'bay');
-  bay.append(bayColumn(ticketTag(job), jobTitle(job)), why, bayColumn(jobFacts(job), resume));
+  bay.append(bayColumn(ticketTag(job), jobTitle(job)), why, bayColumn(jobFacts(job), jobNumbers(job), buttons));
   return bay;
 }
 
@@ -886,6 +949,7 @@ function renderGauges(jobs) {
   document.getElementById('agents-at-work').textContent = jobs.filter(isAtWork).length;
   document.getElementById('touches-per-job').textContent = jobs.length === 0 ? '0' : (touches / jobs.length).toFixed(1);
   document.getElementById('questions-before-you').textContent = jobs.filter(waitsForAnswer).length;
+  document.getElementById('cost-today').textContent = costText(boardState.costTodayUsd ?? 0);
 }
 
 function renderStartForm(names) {
@@ -911,7 +975,7 @@ function renderStations(state) {
 /** The backlog tabs: each picks its jobs, draws one of them, and says what an empty tab means. */
 const BACKLOG_TABS = [
   { name: 'blocked', label: 'Blocked', pick: isBlocked, draw: parkedCard, empty: 'No job is blocked.' },
-  { name: 'held', label: 'On hold', pick: job => job.isOnHold && !job.isRejected, draw: heldCard, empty: 'No job is on hold.' },
+  { name: 'local', label: 'Finished, not posted', pick: job => job.isKeptLocal && !job.isRejected, draw: keptLocalCard, empty: 'No finished job waits to be posted.' },
   { name: 'merged', label: 'Merged, not released', pick: job => job.station === 'Merged' && !job.isReleased, draw: mergedItem, empty: 'Nothing waits for a release.' },
   { name: 'rejected', label: 'Rejected', pick: job => job.isRejected, draw: rejectedCard, empty: 'No job is rejected.' },
 ];
@@ -1041,11 +1105,17 @@ async function refresh() {
     if (!response.ok) throw new Error(`Status ${response.status}`);
     const text = await response.text();
     engineUnreachable = false;
+    const minute = Math.floor(Date.now() / 60000);
     if (text !== lastStateText) {
       lastStateText = text;
+      lastRenderMinute = minute;
       boardState = JSON.parse(text);
       render(boardState);
       document.dispatchEvent(new CustomEvent('board:state', { detail: boardState }));
+    } else if (minute !== lastRenderMinute) {
+      // The elapsed times count on with the clock, so the cards draw again once a minute.
+      lastRenderMinute = minute;
+      render(boardState);
     }
   } catch {
     engineUnreachable = true;
@@ -1057,7 +1127,7 @@ function buildLine() {
   const columns = STATIONS.map(station => {
     const column = element('section', `station${station === 'You' ? ' station-you' : ''}`);
     column.id = `station-${station}`;
-    const head = element('h2', 'station-head', station);
+    const head = element('h2', 'station-head', stationLabel(station));
     head.append(element('span', 'count', '0'));
     column.append(head);
     if (station === 'You') column.append(element('p', 'bay-note'));
@@ -1089,7 +1159,7 @@ async function pollForever() {
   setTimeout(pollForever, POLL_MILLISECONDS);
 }
 
-window.board = { get state() { return boardState; }, refresh, post, clientWords, element, capitalize, isWebAddress, waitsOnReader, waitsForMerge, isWorking };
+window.board = { get state() { return boardState; }, refresh, post, clientWords, element, capitalize, isWebAddress, waitsOnReader, waitsForMerge, isWorking, stationLabel, jobNumbers };
 
 buildLine();
 watchStartForm();

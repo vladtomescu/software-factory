@@ -55,8 +55,8 @@ public class JobStateMachineTests
         ["VerifyOpenChange/Environment"] = BuiltJob with { Station = Station.Verify, ChangeUrl = ChangeUrl, ParkedFor = ParkReason.Environment },
         ["ReviewOpenChange"] = BuiltJob with { Station = Station.Review, ChangeUrl = ChangeUrl },
         ["YouOpenChange"] = BuiltJob with { Station = Station.You, ChangeUrl = ChangeUrl },
-        ["YouHeld"] = BuiltJob with { Station = Station.You, IsOnHold = true },
-        ["YouOpenChangeHeld"] = BuiltJob with { Station = Station.You, ChangeUrl = ChangeUrl, IsOnHold = true },
+        ["YouKeptLocal"] = BuiltJob with { Station = Station.You, IsKeptLocal = true },
+        ["YouOpenChangeKeptLocal"] = BuiltJob with { Station = Station.You, ChangeUrl = ChangeUrl, IsKeptLocal = true },
         ["RejectedOpenChange"] = BuiltJob with { Station = Station.You, ChangeUrl = ChangeUrl, IsRejected = true },
         ["MergedOpenChange"] = BuiltJob with { Station = Station.Merged, ChangeUrl = ChangeUrl },
         ["MergedReleased"] = BuiltJob with { Station = Station.Merged, ChangeUrl = ChangeUrl, IsReleased = true },
@@ -71,11 +71,11 @@ public class JobStateMachineTests
         ["VerifyPassed"] = new JobMove.VerifyPassed(),
         ["ReviewPassed"] = new JobMove.ReviewPassed(),
         ["FailRound"] = new JobMove.FailRound("failed"),
-        ["Approve"] = new JobMove.Approve(),
+        ["Post"] = new JobMove.Post(),
         ["Feedback"] = new JobMove.Feedback(),
         ["Reject"] = new JobMove.Reject(),
-        ["Hold"] = new JobMove.Hold(),
-        ["Resume"] = new JobMove.Resume(),
+        ["KeepLocal"] = new JobMove.KeepLocal(),
+        ["BackToReview"] = new JobMove.BackToReview(),
         ["Retry"] = new JobMove.Retry(),
         ["Resync"] = new JobMove.Resync(),
         ["BranchTaken"] = new JobMove.BranchTaken("taken"),
@@ -125,16 +125,19 @@ public class JobStateMachineTests
         [("Review", "FailRound")] = (Station.Build, null, false),
         [("Review", "Park:UsageLimit")] = (Station.Review, ParkReason.UsageLimit, false),
 
-        [("You", "Approve")] = (Station.Deliver, null, false),
+        [("You", "Post")] = (Station.Deliver, null, false),
         [("You", "Feedback")] = (Station.Build, null, false),
         [("You", "Reject")] = (Station.You, null, true),
-        [("You", "Hold")] = (Station.You, null, false),
+        [("You", "KeepLocal")] = (Station.You, null, false),
 
-        [("YouHeld", "Resume")] = (Station.You, null, false),
+        [("YouKeptLocal", "BackToReview")] = (Station.You, null, false),
+        [("YouKeptLocal", "Post")] = (Station.Deliver, null, false),
+        [("YouKeptLocal", "Reject")] = (Station.You, null, true),
 
-        [("YouOpenChangeHeld", "Resume")] = (Station.You, null, false),
-        [("YouOpenChangeHeld", "ChangeMerged")] = (Station.Merged, null, false),
-        [("YouOpenChangeHeld", "ChangeClosed")] = (Station.You, null, false),
+        [("YouOpenChangeKeptLocal", "BackToReview")] = (Station.You, null, false),
+        [("YouOpenChangeKeptLocal", "Post")] = (Station.Deliver, null, false),
+        [("YouOpenChangeKeptLocal", "ChangeMerged")] = (Station.Merged, null, false),
+        [("YouOpenChangeKeptLocal", "ChangeClosed")] = (Station.You, null, false),
 
         [("Deliver", "ChangeOpened")] = (Station.Deliver, null, false),
         [("Deliver", "FailRound")] = (Station.Build, null, false),
@@ -195,11 +198,11 @@ public class JobStateMachineTests
         [("ReviewOpenChange", "ChangeMerged")] = (Station.Merged, null, false),
         [("ReviewOpenChange", "ChangeClosed")] = (Station.You, null, false),
 
-        [("YouOpenChange", "Approve")] = (Station.Deliver, null, false),
+        [("YouOpenChange", "Post")] = (Station.Deliver, null, false),
         [("YouOpenChange", "Feedback")] = (Station.Build, null, false),
         [("YouOpenChange", "ChangeMerged")] = (Station.Merged, null, false),
         [("YouOpenChange", "ChangeClosed")] = (Station.You, null, false),
-        [("YouOpenChange", "Hold")] = (Station.You, null, false),
+        [("YouOpenChange", "KeepLocal")] = (Station.You, null, false),
 
         [("Merged", "Released")] = (Station.Merged, null, false),
         [("MergedOpenChange", "Released")] = (Station.Merged, null, false),
@@ -313,25 +316,25 @@ public class JobStateMachineTests
     }
 
     [Fact]
-    public void Apply_HoldThenResume_KeepsEverythingElse()
+    public void Apply_KeepLocalThenBackToReview_KeepsEverythingElse()
     {
         JobRecord atYou = States["YouOpenChange"] with { WorktreeFolder = Worktree, TargetBranch = Target, Reason = "round failed" };
 
-        JobRecord held = _machine.Apply(atYou, new JobMove.Hold());
-        JobRecord resumed = _machine.Apply(held, new JobMove.Resume());
+        JobRecord kept = _machine.Apply(atYou, new JobMove.KeepLocal());
+        JobRecord back = _machine.Apply(kept, new JobMove.BackToReview());
 
-        Assert.Equal(atYou with { IsOnHold = true }, held);
-        Assert.Equal(atYou, resumed);
+        Assert.Equal(atYou with { IsKeptLocal = true }, kept);
+        Assert.Equal(atYou, back);
     }
 
     [Theory]
     [InlineData("ChangeMerged")]
     [InlineData("ChangeClosed")]
-    public void Apply_ChangeEndsWhileHeld_ClearsTheHold(string move)
+    public void Apply_ChangeEndsWhileKeptLocal_ClearsTheMark(string move)
     {
-        JobRecord moved = _machine.Apply(States["YouOpenChangeHeld"], Moves[move]);
+        JobRecord moved = _machine.Apply(States["YouOpenChangeKeptLocal"], Moves[move]);
 
-        Assert.False(moved.IsOnHold);
+        Assert.False(moved.IsKeptLocal);
     }
 
     [Theory]
@@ -364,7 +367,7 @@ public class JobStateMachineTests
             new JobMove.BuildReady(),
             new JobMove.VerifyPassed(),
             new JobMove.ReviewPassed(),
-            new JobMove.Approve(),
+            new JobMove.Post(),
             new JobMove.ChangeOpened("https://host.test/change/1", "Merge it"),
             new JobMove.ChangeMerged(),
         ];
@@ -720,9 +723,9 @@ public class JobStateMachineTests
     }
 
     [Fact]
-    public void Apply_ApproveAndResync_MarkTheDeliveryAsPendingUntilTheChangeOpens()
+    public void Apply_PostAndResync_MarkTheDeliveryAsPendingUntilTheChangeOpens()
     {
-        JobRecord approved = _machine.Apply(States["You"], new JobMove.Approve());
+        JobRecord approved = _machine.Apply(States["You"], new JobMove.Post());
         Assert.True(approved.IsDeliveryPending);
 
         JobRecord opened = _machine.Apply(approved, new JobMove.ChangeOpened(ChangeUrl, "Merge it"));
@@ -792,10 +795,10 @@ public class JobStateMachineTests
     [Fact]
     public void Apply_IllegalMove_NamesJobStationAndMove()
     {
-        IllegalJobMoveException refused = Assert.Throws<IllegalJobMoveException>(() => _machine.Apply(States["Queue"], new JobMove.Approve()));
+        IllegalJobMoveException refused = Assert.Throws<IllegalJobMoveException>(() => _machine.Apply(States["Queue"], new JobMove.Post()));
 
         Assert.Contains("job-1", refused.Message);
         Assert.Contains(nameof(Station.Queue), refused.Message);
-        Assert.Contains(nameof(JobMove.Approve), refused.Message);
+        Assert.Contains(nameof(JobMove.Post), refused.Message);
     }
 }

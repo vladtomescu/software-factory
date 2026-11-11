@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Factory.Engine.Board;
 
-/// <summary>A job as the board's card shows it. <see cref="WaitsOnReader"/> is true while the job needs his action: an answer, a command result, a login, a merge or his decision at You. A held job waits on nobody. <see cref="MergeSentAt"/> is set while a merge he sent waits for the code host. <see cref="IsWrappingUp"/> is true while a merged job still owes its findings run or its cleanup. A job with <see cref="IsReleased"/> stays off the board's state, and only its own page shows it. <see cref="Project"/> and <see cref="Number"/> come from <see cref="ClientConfig.DescribeTicket"/>.</summary>
+/// <summary>A job as the board's card shows it. <see cref="WaitsOnReader"/> is true while the job needs his action: an answer, a command result, a login, a merge or his decision at You. A job kept local waits on nobody. <see cref="MergeSentAt"/> is set while a merge he sent waits for the code host. <see cref="IsWrappingUp"/> is true while a merged job still owes its findings run or its cleanup. A job with <see cref="IsReleased"/> stays off the board's state, and only its own page shows it. <see cref="Project"/> and <see cref="Number"/> come from <see cref="ClientConfig.DescribeTicket"/>. The facts from <see cref="Risk"/> to <see cref="EndedAt"/> come from <see cref="JobFactsReader"/>; the board counts the elapsed time from <see cref="StartedAt"/> to <see cref="EndedAt"/>, or to now while the job is open.</summary>
 public sealed record JobCard(
     string Id,
     string TicketId,
@@ -34,9 +34,16 @@ public sealed record JobCard(
     bool IsWrappingUp,
     bool IsReleased,
     bool IsRunNext,
-    bool IsOnHold,
+    bool IsKeptLocal,
     bool WaitsOnReader,
-    IReadOnlyList<BlockerLink> OpenBlockers);
+    IReadOnlyList<BlockerLink> OpenBlockers,
+    string? Risk,
+    string? Size,
+    double? EstimatedHours,
+    double ActualHours,
+    decimal CostUsd,
+    DateTimeOffset? StartedAt,
+    DateTimeOffset? EndedAt);
 
 /// <summary>A manual ticket that waits for Start.</summary>
 public sealed record PendingTicket(string Id, string Url, string Title);
@@ -46,7 +53,7 @@ public sealed record JobFile(string Name, long Size, DateTime WrittenAt);
 
 public sealed record JobDetail(JobCard Job, IReadOnlyList<JobFile> Files, IReadOnlyList<JobActionView> Actions);
 
-/// <summary>The board's whole state. <see cref="UnreadableJobs"/> names each job whose file the engine could not read, so the board shows it as a problem and still shows the other jobs. <see cref="CanMerge"/> is true when the client has a merge script, so the board offers Merge. <see cref="IsQueuePaused"/> is true while he paused the queue. <see cref="PausedRetryMinutes"/> is how often the engine tries a paused job again.</summary>
+/// <summary>The board's whole state. <see cref="UnreadableJobs"/> names each job whose file the engine could not read, so the board shows it as a problem and still shows the other jobs. <see cref="CanMerge"/> is true when the client has a merge script, so the board offers Merge. <see cref="IsQueuePaused"/> is true while he paused the queue. <see cref="PausedRetryMinutes"/> is how often the engine tries a paused job again. <see cref="CostTodayUsd"/> sums the estimated cost of every job run that ended today, released jobs included.</summary>
 public sealed record BoardState(
     DisplayNames DisplayNames,
     int Rounds,
@@ -60,7 +67,8 @@ public sealed record BoardState(
     string BoardTitle,
     bool CanMerge,
     bool IsQueuePaused,
-    double PausedRetryMinutes);
+    double PausedRetryMinutes,
+    decimal CostTodayUsd);
 
 /// <summary>A panel in the board's state. <see cref="Pause"/> is set when a usage limit or an expired login stopped the last run, and the board shows the banner from it.</summary>
 public sealed record PanelSummary(string Name, string Title, bool IsRunning, string? FileDate, string? Problem, RunOutcome? Pause);
@@ -131,14 +139,14 @@ public static class BoardApi
 
         api.MapPost("/tickets/start", StartTicket);
         api.MapPost("/jobs/{id}/start", StartPendingTicket);
-        api.MapPost("/jobs/{id}/approve", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.Approve(job.Id)));
+        api.MapPost("/jobs/{id}/post", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.Post(job.Id)));
         api.MapPost("/jobs/{id}/feedback", Feedback).WithMetadata(new RequestSizeLimitAttribute(MaxFeedbackBodyBytes));
         api.MapPost("/jobs/{id}/answer", (string id, TextRequest? body, FactoryHost factory) => string.IsNullOrWhiteSpace(body?.Text)
             ? Results.BadRequest(new ErrorBody("An answer needs text."))
             : Act(factory, id, job => factory.Stations.Answer(job.Id, body.Text)));
         api.MapPost("/jobs/{id}/run-next", (string id, FactoryHost factory) => Act(factory, id, job => factory.Queue.RunNext(job.Id)));
-        api.MapPost("/jobs/{id}/hold", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.Hold(job.Id)));
-        api.MapPost("/jobs/{id}/resume", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.Resume(job.Id)));
+        api.MapPost("/jobs/{id}/keep-local", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.KeepLocal(job.Id)));
+        api.MapPost("/jobs/{id}/back-to-review", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.BackToReview(job.Id)));
         api.MapPost("/jobs/{id}/try-again", (string id, FactoryHost factory) => Act(factory, id, job => factory.TryAgainNow(job.Id)));
         api.MapPost("/jobs/{id}/resync", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.Resync(job.Id)));
         api.MapPost("/jobs/{id}/reject", (string id, FactoryHost factory, IHostApplicationLifetime lifetime) =>
@@ -169,7 +177,9 @@ public static class BoardApi
 
     private static BoardState GetState(FactoryHost factory, ClientConfig config, PanelService panels)
     {
-        List<JobCard> jobs = [.. factory.Store.LoadAll().Where(job => !job.IsReleased).Select(job => Card(factory, job))];
+        DateOnly today = DateOnly.FromDateTime(DateTime.Now);
+        List<(JobRecord Job, JobFacts Facts)> all = [.. factory.Store.LoadAll().Select(job => (job, JobFactsReader.Read(factory.Store.GetJobFolder(job.Id), today)))];
+        List<JobCard> jobs = [.. all.Where(entry => !entry.Job.IsReleased).Select(entry => Card(factory, entry.Job, entry.Facts))];
         List<PendingTicket> pending = [.. factory.Queue.PendingManual.Select(ticket => new PendingTicket(ticket.Id, ticket.Url, ticket.Title))];
 
         return new BoardState(
@@ -185,7 +195,8 @@ public static class BoardApi
             config.BoardTitle,
             config.MergeScript is not null,
             factory.Queue.IsPaused,
-            factory.PausedRetry.TotalMinutes);
+            factory.PausedRetry.TotalMinutes,
+            all.Sum(entry => entry.Facts.CostTodayUsd));
     }
 
     private static IResult SetQueuePaused(FactoryHost factory, bool isPaused)
@@ -406,6 +417,11 @@ public static class BoardApi
 
     private static JobCard Card(FactoryHost factory, JobRecord job)
     {
+        return Card(factory, job, JobFactsReader.Read(factory.Store.GetJobFolder(job.Id), DateOnly.FromDateTime(DateTime.Now)));
+    }
+
+    private static JobCard Card(FactoryHost factory, JobRecord job, JobFacts facts)
+    {
         string folder = factory.Store.GetJobFolder(job.Id);
         TicketProject ticket = factory.Config.DescribeTicket(job.TicketId);
 
@@ -431,19 +447,26 @@ public static class BoardApi
             factory.Delivery.JobProblems.GetValueOrDefault(job.Id) ?? factory.Actions.Problems.GetValueOrDefault(job.Id) ?? factory.Releases.Problems.GetValueOrDefault(job.Id),
             factory.JobFaults.TryGetValue(job.Id, out JobFault? fault) ? fault.Message : null,
             job.DeniedCommands,
-            CountRuns(folder),
+            facts.RunCount,
             job.Station == Station.Merged && !File.Exists(Path.Combine(folder, DeliveryService.CleanupFileName)),
             job.IsReleased,
             job.RunNextAt is not null,
-            job.IsOnHold,
+            job.IsKeptLocal,
             WaitsOnReader(job),
-            job.OpenBlockers);
+            job.OpenBlockers,
+            facts.Risk,
+            facts.Size,
+            facts.EstimatedHours,
+            facts.ActualHours,
+            facts.CostUsd,
+            facts.StartedAt,
+            facts.EndedAt);
     }
 
     /// <summary>Tells whether the job needs his action now. The board counts these jobs in the page title.</summary>
     internal static bool WaitsOnReader(JobRecord job)
     {
-        if (job.IsRejected || job.IsOnHold)
+        if (job.IsRejected || job.IsKeptLocal)
         {
             return false;
         }
@@ -471,26 +494,6 @@ public static class BoardApi
         catch (IOException)
         {
             return job.TicketId;
-        }
-    }
-
-    private static int CountRuns(string jobFolder)
-    {
-        try
-        {
-            using FileStream stream = JobStore.OpenForRead(Path.Combine(jobFolder, StationRunner.RunsFileName));
-            using StreamReader reader = new(stream);
-            int count = 0;
-            while (reader.ReadLine() is { } line)
-            {
-                count += string.IsNullOrWhiteSpace(line) ? 0 : 1;
-            }
-
-            return count;
-        }
-        catch (IOException)
-        {
-            return 0;
         }
     }
 

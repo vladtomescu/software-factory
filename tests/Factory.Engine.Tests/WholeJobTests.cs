@@ -225,7 +225,7 @@ public sealed class WholeJobTests : IDisposable
     }
 
     [Fact]
-    public async Task WholeJob_FailingGateAndChangesReview_NewRoundsThenApproveAndMergeReachMerged()
+    public async Task WholeJob_FailingGateAndChangesReview_NewRoundsThenPostAndMergeReachMerged()
     {
         AddTicket(JobId);
         _runner.Next(Builder, (runner, request, _) => runner.Build(request, BrokenGreeting));
@@ -247,7 +247,7 @@ public sealed class WholeJobTests : IDisposable
         Assert.False(File.Exists(changeFile));
         Assert.Equal("0", Git(Worktree(JobId), "rev-list", "--count", "main..HEAD"));
 
-        host.Delivery.Approve(JobId);
+        host.Delivery.Post(JobId);
         JobRecord delivered = await WaitForJobAsync(host, JobId, job => job.ChangeUrl is not null);
 
         Assert.Equal(Station.Deliver, delivered.Station);
@@ -277,7 +277,7 @@ public sealed class WholeJobTests : IDisposable
         await WaitForJobAsync(host, JobId, job => job.Station == Station.You);
         Assert.Equal(Station.Queue, _store.Load(OtherJobId)!.Station);
 
-        host.Delivery.Approve(JobId);
+        host.Delivery.Post(JobId);
         await WaitForJobAsync(host, JobId, job => job.ChangeUrl is not null);
         MergeChange(JobId);
 
@@ -314,7 +314,7 @@ public sealed class WholeJobTests : IDisposable
         });
         FactoryHost host = StartHost();
         await WaitForJobAsync(host, JobId, job => job.Station == Station.You);
-        host.Delivery.Approve(JobId);
+        host.Delivery.Post(JobId);
         await WaitForJobAsync(host, JobId, job => job.ChangeUrl is not null);
         MergeChange(JobId);
         await WaitForAsync(() => _runner.Roles.Contains(FindingsWriter), "the findings run");
@@ -460,7 +460,7 @@ public sealed class WholeJobTests : IDisposable
         await WaitForJobAsync(first, JobId, job => job.Station == Station.You);
         await StopHostAsync(first);
 
-        _store.Save(new JobStateMachine().Apply(_store.Load(JobId)!, new JobMove.Approve()));
+        _store.Save(new JobStateMachine().Apply(_store.Load(JobId)!, new JobMove.Post()));
 
         FactoryHost restarted = StartHost();
         JobRecord delivered = await WaitForJobAsync(restarted, JobId, job => job.ChangeUrl is not null);

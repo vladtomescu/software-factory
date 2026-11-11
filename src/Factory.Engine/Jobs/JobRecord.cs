@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Factory.Engine.Jobs;
 
 /// <summary>The engine's record of one ticket. Only <see cref="JobStateMachine"/> produces a new state from an existing one. It holds no ticket text, because agents read this file: the title stays on the first quoted line of <c>ticket.md</c>.</summary>
@@ -47,13 +49,20 @@ public sealed record JobRecord
     /// <summary>Each command the job's runs were denied, once. <c>runs.jsonl</c> holds them per run.</summary>
     public IReadOnlyList<string> DeniedCommands { get; init; } = [];
 
-    /// <summary>True while he holds the job at You. It keeps its station, worktree, branch and proofs, and it waits on nobody until Resume.</summary>
-    public bool IsOnHold { get; init; }
+    /// <summary>True while he keeps the finished job local, on the "Finished, not posted" shelf. It keeps its station at You, its worktree, branch and proofs, and nothing reaches the code host until Post.</summary>
+    public bool IsKeptLocal { get; init; }
+
+    /// <summary>Reads the flag of a <c>job.json</c> written before Keep local replaced Hold, so a held job lands on the local shelf. The engine never writes it.</summary>
+    [JsonPropertyName("IsOnHold")]
+    public bool WasOnHold
+    {
+        init => IsKeptLocal |= value;
+    }
 
     /// <summary>True after Reject. The job stays off the board's stations until Retry.</summary>
     public bool IsRejected { get; init; }
 
-    /// <summary>True from Approve or Resync until the deliver script opened or updated the change, or the delivery failed its round. A restart continues a pending delivery.</summary>
+    /// <summary>True from Post or Resync until the deliver script opened or updated the change, or the delivery failed its round. A restart continues a pending delivery.</summary>
     public bool IsDeliveryPending { get; init; }
 
     /// <summary>The address of the open change, otherwise null.</summary>

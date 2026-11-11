@@ -22,18 +22,19 @@ public abstract record JobMove
     /// <summary>The current round failed: the spec writer's run, the build, the gate, the verifier, a reviewer, or the gate or sync during delivery.</summary>
     public sealed record FailRound(string Reason) : JobMove;
 
-    public sealed record Approve : JobMove;
+    /// <summary>He posts the job from You or from the local shelf: sync, gate, push and change follow at Deliver.</summary>
+    public sealed record Post : JobMove;
 
     /// <summary>He sends the job back to Build, from You or from Deliver once no delivery runs. An open change stays open, and the next delivery updates it.</summary>
     public sealed record Feedback : JobMove;
 
     public sealed record Reject : JobMove;
 
-    /// <summary>He puts the job at You aside. Approve, Feedback and Reject wait until Resume.</summary>
-    public sealed record Hold : JobMove;
+    /// <summary>He keeps the finished job at You on his machine. It moves to the local shelf, and nothing reaches the code host. Post, Back to review and Reject stay open there.</summary>
+    public sealed record KeepLocal : JobMove;
 
-    /// <summary>He takes a held job back. It waits at You again, with nothing else changed.</summary>
-    public sealed record Resume : JobMove;
+    /// <summary>He takes a job from the local shelf back to You, with nothing else changed.</summary>
+    public sealed record BackToReview : JobMove;
 
     public sealed record Retry : JobMove;
 
@@ -75,7 +76,7 @@ public abstract record JobMove
 
 /// <summary>The job's current state does not allow the requested move.</summary>
 public sealed class IllegalJobMoveException(JobRecord job, JobMove move)
-    : InvalidOperationException($"Job {job.Id} at {job.Station} (parked for: {job.ParkedFor?.ToString() ?? "nothing"}, rejected: {job.IsRejected}, on hold: {job.IsOnHold}) refuses {move.GetType().Name}.");
+    : InvalidOperationException($"Job {job.Id} at {job.Station} (parked for: {job.ParkedFor?.ToString() ?? "nothing"}, rejected: {job.IsRejected}, kept local: {job.IsKeptLocal}) refuses {move.GetType().Name}.");
 
 /// <summary>The only place that decides how a job moves. It holds no I/O: callers save the returned record.</summary>
 public sealed class JobStateMachine
@@ -107,19 +108,19 @@ public sealed class JobStateMachine
             JobMove.ReviewPassed when IsActiveAt(job, Station.Review) => Enter(job, Station.You),
             JobMove.FailRound failed when IsActiveAt(job, Station.Spec) => FailSpec(job, failed.Reason),
             JobMove.FailRound failed when IsActive(job) && job.Station is Station.Build or Station.Verify or Station.Review or Station.Deliver => FailRound(job, failed.Reason),
-            JobMove.Approve when IsActiveAt(job, Station.You) => Enter(job, Station.Deliver) with { IsDeliveryPending = true },
+            JobMove.Post when IsActiveAt(job, Station.You) || IsKeptLocalAtYou(job) => Enter(job, Station.Deliver) with { IsDeliveryPending = true, IsKeptLocal = false },
             JobMove.Feedback when IsActiveAt(job, Station.You) || IsDelivered(job) => Enter(job, Station.Build) with { Round = 1, SpecRounds = 0 },
-            JobMove.Reject when IsActiveAt(job, Station.You) && job.ChangeUrl is null => job with { IsRejected = true, Reason = null },
-            JobMove.Hold when IsActiveAt(job, Station.You) => job with { IsOnHold = true },
-            JobMove.Resume when job.IsOnHold => job with { IsOnHold = false },
+            JobMove.Reject when (IsActiveAt(job, Station.You) || IsKeptLocalAtYou(job)) && job.ChangeUrl is null => job with { IsRejected = true, IsKeptLocal = false, Reason = null },
+            JobMove.KeepLocal when IsActiveAt(job, Station.You) => job with { IsKeptLocal = true },
+            JobMove.BackToReview when job.IsKeptLocal => job with { IsKeptLocal = false },
             JobMove.Retry when job.IsRejected => Restart(job),
             JobMove.Resync when IsDelivered(job) && job.ChangeUrl is not null => job with { IsDeliveryPending = true, Reason = null },
             JobMove.BranchTaken taken when IsDelivered(job) && job.ChangeUrl is not null => job with { Station = Station.You, Reason = taken.Reason, ChangeNextStep = null, IsDeliveryPending = false },
             JobMove.ChangeOpened opened when IsActiveAt(job, Station.Deliver) => job with { ChangeUrl = opened.Url, ChangeNextStep = opened.NextStep, IsDeliveryPending = false, Reason = null },
             JobMove.MergeSent sent when IsDelivered(job) && job is { ChangeUrl: not null, ChangeNextStep: not null } => job with { MergeSentAt = sent.At, Reason = null },
             JobMove.MergeUnconfirmed unconfirmed when job is { Station: Station.Deliver, MergeSentAt: not null } => job with { MergeSentAt = null, Reason = unconfirmed.Reason },
-            JobMove.ChangeMerged when HasOpenChange(job) => Enter(job, Station.Merged) with { ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false, IsOnHold = false, MergeSentAt = null },
-            JobMove.ChangeClosed closed when HasOpenChange(job) => job with { Station = Station.You, ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false, IsOnHold = false, Reason = closed.Reason, ChangeUrl = null, ChangeNextStep = null, MergeSentAt = null },
+            JobMove.ChangeMerged when HasOpenChange(job) => Enter(job, Station.Merged) with { ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false, IsKeptLocal = false, MergeSentAt = null },
+            JobMove.ChangeClosed closed when HasOpenChange(job) => job with { Station = Station.You, ParkedFor = null, IsLoginFailure = false, IsDeliveryPending = false, IsKeptLocal = false, Reason = closed.Reason, ChangeUrl = null, ChangeNextStep = null, MergeSentAt = null },
             JobMove.Released when job is { Station: Station.Merged, IsReleased: false } => job with { IsReleased = true },
             JobMove.Park park when CanPark(job, park.For) => job with { ParkedFor = park.For, Reason = park.Reason, IsLoginFailure = park.IsLoginFailure, OpenBlockers = park.OpenBlockers ?? [] },
             JobMove.BlockersDone when job.ParkedFor is ParkReason.Blocker => Unpark(job),
@@ -188,7 +189,13 @@ public sealed class JobStateMachine
 
     private static bool IsActive(JobRecord job)
     {
-        return job.ParkedFor is null && !job.IsRejected && !job.IsOnHold;
+        return job.ParkedFor is null && !job.IsRejected && !job.IsKeptLocal;
+    }
+
+    /// <summary>Tells whether the job waits on the local shelf at You, so Post, Back to review and Reject apply.</summary>
+    private static bool IsKeptLocalAtYou(JobRecord job)
+    {
+        return job is { IsKeptLocal: true, Station: Station.You, ParkedFor: null, IsRejected: false };
     }
 
     private static bool IsActiveAt(JobRecord job, Station station)
