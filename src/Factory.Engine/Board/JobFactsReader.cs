@@ -6,7 +6,7 @@ using Factory.Engine.Orchestration;
 
 namespace Factory.Engine.Board;
 
-/// <summary>What the card's facts line shows. <see cref="Risk"/>, <see cref="Size"/> and <see cref="EstimatedHours"/> come from <c>spec.md</c> and stay null until the spec writes them. <see cref="ActualHours"/> counts agent, testing and answer time as <c>scripts/job-time.ps1</c> does. <see cref="StartedAt"/> is the first line of <c>timeline.jsonl</c>; <see cref="EndedAt"/> is when the job reached Merged or was rejected, and null while it is still open, so the board counts the elapsed time up to now.</summary>
+/// <summary>What the card's facts line shows. <see cref="Risk"/>, <see cref="Size"/> and <see cref="EstimatedHours"/> come from <c>spec.md</c> and stay null until the spec writes them. <see cref="ActualHours"/> counts agent, testing and answer time as <c>scripts/job-time.ps1</c> does.</summary>
 public sealed record JobFacts(
     string? Risk,
     string? Size,
@@ -14,9 +14,7 @@ public sealed record JobFacts(
     double ActualHours,
     decimal CostUsd,
     decimal CostTodayUsd,
-    int RunCount,
-    DateTimeOffset? StartedAt,
-    DateTimeOffset? EndedAt);
+    int RunCount);
 
 /// <summary>Reads a job's facts from <c>spec.md</c>, <c>runs.jsonl</c> and <c>timeline.jsonl</c>. A missing or damaged file or line counts as nothing, so one bad line never hides the card.</summary>
 public static partial class JobFactsReader
@@ -47,9 +45,7 @@ public static partial class JobFactsReader
             AgentHours(runs) + TestingHours(timeline) + AnswerHours(timeline),
             costs.Sum(cost => cost.Cost),
             costs.Where(cost => DateOnly.FromDateTime(cost.At.LocalDateTime) == today).Sum(cost => cost.Cost),
-            runs.Count,
-            timeline.Count > 0 ? ReadTime(timeline[0], "at") : null,
-            EndOf(timeline));
+            runs.Count);
     }
 
     /// <summary>A run's line is written when the run ends, so it spans its duration before its time. The intervals merge first, because the two reviewers may run at the same time.</summary>
@@ -140,21 +136,6 @@ public static partial class JobFactsReader
         }
 
         return hours;
-    }
-
-    /// <summary>The first state line at Merged, or the latest state line of a rejected job. Null while the job is open.</summary>
-    private static DateTimeOffset? EndOf(List<JsonElement> timeline)
-    {
-        List<JsonElement> states = [.. timeline.Where(line => ReadString(line, "kind") == StateKind)];
-        int merged = states.FindIndex(line => ReadString(line, "station") == nameof(Station.Merged));
-        if (merged >= 0)
-        {
-            return ReadTime(states[merged], "at");
-        }
-
-        return states.Count > 0 && states[^1].TryGetProperty("rejected", out JsonElement rejected) && rejected.ValueKind == JsonValueKind.True
-            ? ReadTime(states[^1], "at")
-            : null;
     }
 
     private static string ReadText(string path)

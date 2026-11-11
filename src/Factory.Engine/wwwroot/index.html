@@ -277,6 +277,25 @@
 
   .card-number { color: var(--muted); }
 
+  /* One row when the card has room; two aligned pairs (Risk, Size / Time, Cost) in a narrow card. */
+  .facts-box { container-type: inline-size; }
+  .facts-strip { display: grid; grid-template-columns: auto auto 1fr auto; row-gap: 8px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .fact { display: flex; flex-direction: column; gap: 2px; padding: 0 10px; border-left: 1px solid var(--line); }
+  .fact:first-child { padding-left: 0; border-left: 0; }
+  @container (max-width: 210px) {
+    .facts-strip { grid-template-columns: auto 1fr; }
+    .fact:nth-child(odd) { padding-left: 0; border-left: 0; }
+  }
+  .fact-time { flex: 1 1 auto; }
+  .fact-label { font-size: 11px; color: var(--muted); }
+  .fact-value { font: 16px/1.2 var(--display); color: var(--chalk); font-variant-numeric: tabular-nums; }
+  .fact-value small { font-size: 12px; color: var(--muted); }
+  .fact-value.tone-dust { color: var(--dust); }
+  .fact-value.tone-calm { color: var(--calm); }
+  .fact-value.tone-alarm { color: var(--alarm); }
+  .facts-strip.job-numbers { grid-template-columns: repeat(4, auto); justify-content: start; }
+  .job-numbers .fact-value { font-size: 18px; }
+
   .card-facts { display: flex; flex-wrap: wrap; gap: 0 12px; }
 
   /* An agent or a script works on the job. The label pulses slowly, and a job that waits keeps plain text. */
@@ -507,7 +526,6 @@ const FINDINGS_PAUSE_PREFIX = 'The findings run waits for a usage limit or a log
 
 let boardState = null;
 let lastStateText = null;
-let lastRenderMinute = null;
 let engineUnreachable = false;
 
 function element(tag, className, text) {
@@ -638,31 +656,33 @@ function costText(usd) {
   return `$${Number(usd).toFixed(2)}`;
 }
 
-/** Elapsed time from the job's first timeline line to its merge or rejection, or to now while it is open. */
-function elapsedText(job) {
-  if (!job.startedAt) return null;
-  const end = job.endedAt ? Date.parse(job.endedAt) : Date.now();
-  const minutes = Math.max(0, Math.floor((end - Date.parse(job.startedAt)) / 60000));
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor((minutes % 1440) / 60);
-  if (days > 0) return `${days} d ${hours} h`;
-  return hours > 0 ? `${hours} h ${minutes % 60} min` : `${minutes} min`;
+/** One cell of the facts strip: a small label above a value. `extra` is an optional muted tail next to the value. */
+function factCell(label, value, tone, extra) {
+  const cell = element('div', 'fact');
+  const valueLine = element('span', tone ? `fact-value ${tone}` : 'fact-value', value);
+  if (extra) valueLine.append(element('small', '', extra));
+  cell.append(element('span', 'fact-label', label), valueLine);
+  return cell;
 }
 
-/** The card's numbers: risk, size, estimated against actual hours, cost and elapsed time. A job with no spec yet shows only cost and elapsed time. */
-function jobNumbers(job, className = 'card-facts card-numbers') {
-  const line = element('p', className);
-  const hasSpec = Boolean(job.risk || job.size) || job.estimatedHours != null;
-  if (job.risk) line.append(element('span', '', `Risk ${job.risk}`));
-  if (job.size) line.append(element('span', '', `Size ${job.size}`));
-  if (hasSpec) {
-    const estimate = job.estimatedHours != null ? `${hoursText(job.estimatedHours)} estimated, ` : '';
-    line.append(element('span', '', `${estimate}${hoursText(job.actualHours)} actual`));
+const riskTones = { low: 'tone-dust', medium: 'tone-calm', high: 'tone-alarm' };
+
+/** The facts strip: Risk, Size, Time (actual / estimate) and Cost. A job with no spec yet shows only Cost; a missing value leaves its cell out. */
+function jobNumbers(job, className = 'card-numbers') {
+  const strip = element('div', `facts-strip ${className}`);
+  if (job.risk) strip.append(factCell('Risk', capitalize(job.risk), riskTones[job.risk]));
+  if (job.size) strip.append(factCell('Size', job.size));
+  const hasEstimate = job.estimatedHours != null;
+  if (hasEstimate || job.risk || job.size) {
+    const late = hasEstimate && job.actualHours > job.estimatedHours;
+    const time = factCell('Time', job.actualHours.toFixed(1), late ? 'tone-alarm' : '', hasEstimate ? ` / ${hoursText(job.estimatedHours)}` : ' h');
+    time.classList.add('fact-time');
+    strip.append(time);
   }
-  line.append(element('span', '', costText(job.costUsd)));
-  const elapsed = elapsedText(job);
-  if (elapsed) line.append(element('span', '', `Elapsed ${elapsed}`));
-  return line;
+  strip.append(factCell('Cost', costText(job.costUsd)));
+  const box = element('div', 'facts-box');
+  box.append(strip);
+  return box;
 }
 
 function jobAlerts(job) {
@@ -1105,17 +1125,11 @@ async function refresh() {
     if (!response.ok) throw new Error(`Status ${response.status}`);
     const text = await response.text();
     engineUnreachable = false;
-    const minute = Math.floor(Date.now() / 60000);
     if (text !== lastStateText) {
       lastStateText = text;
-      lastRenderMinute = minute;
       boardState = JSON.parse(text);
       render(boardState);
       document.dispatchEvent(new CustomEvent('board:state', { detail: boardState }));
-    } else if (minute !== lastRenderMinute) {
-      // The elapsed times count on with the clock, so the cards draw again once a minute.
-      lastRenderMinute = minute;
-      render(boardState);
     }
   } catch {
     engineUnreachable = true;

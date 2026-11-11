@@ -1105,7 +1105,7 @@
     facts.append(isWebAddress(job.ticketUrl) ? externalLink(job.ticketUrl, ticketLabel) : element('span', '', ticketLabel));
     if (job.round > 0) facts.append(element('span', '', `Round ${job.round} of ${window.board.state.rounds}`));
     facts.append(element('span', '', `Touches ${job.runCount}`));
-    header.append(element('h2', 'job-title', job.title), facts, jobNumbers(job, 'job-facts job-numbers'));
+    header.append(element('h2', 'job-title', job.title), facts, jobNumbers(job, 'job-numbers'));
     if (criteria.length > 0) {
       const proof = element('div', 'job-proof');
       proof.append(...proofNodes(criteria, true));

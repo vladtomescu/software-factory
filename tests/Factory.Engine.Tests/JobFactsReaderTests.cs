@@ -24,7 +24,7 @@ public sealed class JobFactsReaderTests : IDisposable
     {
         JobFacts facts = JobFactsReader.Read(_folder, Today);
 
-        Assert.Equal(new JobFacts(null, null, null, 0, 0, 0, 0, null, null), facts);
+        Assert.Equal(new JobFacts(null, null, null, 0, 0, 0, 0), facts);
     }
 
     [Fact]
@@ -59,7 +59,7 @@ public sealed class JobFactsReaderTests : IDisposable
     }
 
     [Fact]
-    public void Read_Timeline_AddsTestingPairsAndCappedAnswerParksAndEndsAtMerged()
+    public void Read_Timeline_AddsTestingPairsAndCappedAnswerParks()
     {
         WriteLines("timeline.jsonl",
             State("2026-11-11T08:00:00+00:00", "Spec", parkedFor: null),
@@ -77,16 +77,6 @@ public sealed class JobFactsReaderTests : IDisposable
 
         // A question park of two hours counts 30 minutes, the command park 10 minutes, the closed test 45 minutes; the open test counts nothing.
         Assert.Equal((30 + 10 + 45) / 60.0, facts.ActualHours, precision: 6);
-        Assert.Equal(DateTimeOffset.Parse("2026-11-11T08:00:00+00:00"), facts.StartedAt);
-        Assert.Equal(DateTimeOffset.Parse("2026-11-11T13:00:00+00:00"), facts.EndedAt);
-    }
-
-    [Fact]
-    public void Read_OpenJob_HasNoEnd()
-    {
-        WriteLines("timeline.jsonl", State("2026-11-11T08:00:00+00:00", "You", parkedFor: null));
-
-        Assert.Null(JobFactsReader.Read(_folder, Today).EndedAt);
     }
 
     private void WriteLines(string name, params string[] lines)

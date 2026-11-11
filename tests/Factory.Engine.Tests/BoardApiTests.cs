@@ -420,7 +420,6 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
         Assert.Equal(1.0, card.GetProperty("actualHours").GetDouble(), precision: 6);
         Assert.Equal(1.75m, card.GetProperty("costUsd").GetDecimal());
         Assert.Equal(2, card.GetProperty("runCount").GetInt32());
-        Assert.Equal(JsonValueKind.String, card.GetProperty("startedAt").ValueKind);
         Assert.Equal(1.5m, state.GetProperty("costTodayUsd").GetDecimal());
     }
 
