@@ -424,6 +424,31 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
+    public async Task GetState_JobWithRounds_ShowsEachPassWithItsStepChips()
+    {
+        string folder = AddJob("rounds-1", Station.You, job => job with { Round = 1 });
+        Directory.CreateDirectory(Path.Combine(folder, "feedback-1", "round-1"));
+        File.WriteAllText(Path.Combine(folder, "feedback-1", "round-1", "gate.md"), "# Gate: failed\n");
+        Directory.CreateDirectory(Path.Combine(folder, "round-1"));
+        File.WriteAllText(Path.Combine(folder, "round-1", "gate.md"), "# Gate: passed\n");
+        File.WriteAllText(Path.Combine(folder, "round-1", "verify.md"), "runtime-unverified\n");
+        File.WriteAllText(Path.Combine(folder, "round-1", "review-code.md"), "VERDICT: PASS\n");
+
+        JsonElement state = await ReadJsonAsync(await _client.GetAsync("/api/state"));
+
+        JsonElement card = state.GetProperty("jobs").EnumerateArray().Single(job => job.GetProperty("id").GetString() == "rounds-1");
+        JsonElement[] passes = [.. card.GetProperty("passes").EnumerateArray()];
+        Assert.Equal(2, passes.Length);
+        JsonElement firstGate = passes[0].GetProperty("rounds")[0].GetProperty("steps")[0];
+        Assert.Equal("Failed", firstGate.GetProperty("state").GetString());
+        Assert.Equal("gate failed", firstGate.GetProperty("reason").GetString());
+        JsonElement verify = passes[1].GetProperty("rounds")[0].GetProperty("steps")[1];
+        Assert.Equal("verify", verify.GetProperty("name").GetString());
+        Assert.Equal("Partly", verify.GetProperty("state").GetString());
+        Assert.Equal("round-1/verify.md", verify.GetProperty("file").GetString());
+    }
+
+    [Fact]
     public async Task GetState_JobFileWrittenWithOnHold_ShowsAsKeptLocal()
     {
         string folder = AddJob("legacy-1", Station.You);

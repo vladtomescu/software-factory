@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Factory.Engine.Board;
 
-/// <summary>A job as the board's card shows it. <see cref="WaitsOnReader"/> is true while the job needs his action: an answer, a command result, a login, a merge or his decision at You. A job kept local waits on nobody. <see cref="MergeSentAt"/> is set while a merge he sent waits for the code host. <see cref="IsWrappingUp"/> is true while a merged job still owes its findings run or its cleanup. A job with <see cref="IsReleased"/> stays off the board's state, and only its own page shows it. <see cref="Project"/> and <see cref="Number"/> come from <see cref="ClientConfig.DescribeTicket"/>. The facts from <see cref="Risk"/> to <see cref="CostUsd"/> come from <see cref="JobFactsReader"/>.</summary>
+/// <summary>A job as the board's card shows it. <see cref="WaitsOnReader"/> is true while the job needs his action: an answer, a command result, a login, a merge or his decision at You. A job kept local waits on nobody. <see cref="MergeSentAt"/> is set while a merge he sent waits for the code host. <see cref="IsWrappingUp"/> is true while a merged job still owes its findings run or its cleanup. A job with <see cref="IsReleased"/> stays off the board's state, and only its own page shows it. <see cref="Project"/> and <see cref="Number"/> come from <see cref="ClientConfig.DescribeTicket"/>. The facts from <see cref="Risk"/> to <see cref="CostUsd"/> come from <see cref="JobFactsReader"/>. <see cref="Passes"/> come from <see cref="RoundSteps"/>: one per earlier Feedback, then the current pass.</summary>
 public sealed record JobCard(
     string Id,
     string TicketId,
@@ -41,7 +41,8 @@ public sealed record JobCard(
     string? Size,
     double? EstimatedHours,
     double ActualHours,
-    decimal CostUsd);
+    decimal CostUsd,
+    IReadOnlyList<JobPass> Passes);
 
 /// <summary>A manual ticket that waits for Start.</summary>
 public sealed record PendingTicket(string Id, string Url, string Title);
@@ -456,7 +457,8 @@ public static class BoardApi
             facts.Size,
             facts.EstimatedHours,
             facts.ActualHours,
-            facts.CostUsd);
+            facts.CostUsd,
+            RoundSteps.Read(folder, job));
     }
 
     /// <summary>Tells whether the job needs his action now. The board counts these jobs in the page title.</summary>

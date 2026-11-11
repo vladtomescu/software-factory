@@ -31,7 +31,8 @@ public sealed class DeliveryService
     public const string CleanupFileName = "cleanup.md";
 
     private const string RetryFolderPrefix = "retry-";
-    private const string FeedbackFolderPrefix = "feedback-";
+    /// <summary>Each Feedback moves the rounds of the pass before it into <c>feedback-    private const string FeedbackFolderPrefix = "feedback-";lt;n    private const string FeedbackFolderPrefix = "feedback-";gt;</c>, numbered from 1.</summary>
+    public const string FeedbackFolderPrefix = "feedback-";
     private const string RoundFolderPattern = "round-*";
     private const string MergedState = "merged";
     private const string ClosedState = "closed";

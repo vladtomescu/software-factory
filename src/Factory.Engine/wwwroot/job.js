@@ -252,7 +252,7 @@
       if (!cardProofs.has(key)) cardProofs.set(key, await readCardProof(job));
       const criteria = cardProofs.get(key);
       const slot = document.querySelector(`[data-proof-job="${CSS.escape(job.id)}"]`);
-      if (slot && criteria.length > 0) slot.replaceChildren(...proofNodes(criteria));
+      if (slot && criteria.length > 0) slot.replaceChildren(element('p', 'proof-line', proofText(criteria, false)));
     }));
   }
 
@@ -916,6 +916,35 @@
     }, { open: true });
   }
 
+  /** The first pass ends at his first Feedback. The current pass is the last one. */
+  function passLabel(index, count) {
+    if (count === 1) return 'Current pass';
+    if (index === count - 1) return `After feedback ${index} (now)`;
+    return index === 0 ? 'First pass' : `After feedback ${index}`;
+  }
+
+  /** The engine names the reason of a failed step or of changes asked. A verify that passed with unverified criteria counts them in its own file. */
+  function stepReason(step, texts) {
+    if (step.state !== 'Partly') return step.reason;
+    const { unverified } = countProof(parseCriteria(sectionOf(texts.get(step.file) ?? null, 'Criteria')));
+    return unverified > 0 ? `${unverified} ${criteriaWord(unverified)} unverified` : 'runtime-unverified';
+  }
+
+  function roundsSection(job, texts) {
+    const passes = job.passes;
+    const current = passes.at(-1);
+    const roundHint = job.round > 0 ? hint(`Round ${job.round} of ${window.board.state.rounds}`) : null;
+    return part(job.id, 'Rounds', roundHint, () => {
+      if (passes.every(pass => pass.rounds.length === 0)) return [note('The job has no rounds yet.')];
+      const grid = element('div', 'rounds-grid');
+      passes.forEach((pass, index) => {
+        const rounds = pass.rounds.length > 0 ? window.board.roundRows(pass.rounds, step => stepReason(step, texts)) : note(pass === current ? 'No round has started yet.' : 'No rounds.');
+        grid.append(element('p', 'pass-label', passLabel(index, passes.length)), rounds);
+      });
+      return [grid];
+    }, { open: true });
+  }
+
   function unverifiedItems(job, verifyText, summaryText, criteria) {
     const written = sectionOf(verifyText, 'Runtime-unverified') ?? sectionOf(summaryText, 'Runtime-unverified');
     if (isWrittenOut(written)) {
@@ -1146,6 +1175,7 @@
       ticketSection(job, texts),
       summarySection(job.id, texts),
       criteriaSection(job.id, verifyText, summaryText, criteria),
+      roundsSection(job, texts),
       unverifiedSection(job.id, unverifiedItems(job, verifyText, summaryText, criteria), criteria),
       deliverySection(job.id, delivery),
       reviewsSection(job.id, detail.files, round, texts),
@@ -1283,6 +1313,10 @@
       .job-note { color: var(--dust); }
       .job-alert { color: var(--alarm); font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
       .job-link { font-weight: 600; overflow-wrap: anywhere; }
+
+      .rounds-grid { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px 12px; align-items: start; }
+      .pass-label { font-size: 14px; line-height: 20px; color: var(--dust); }
+      .rounds-grid > .job-note { margin-top: 0; font-size: 14px; line-height: 20px; }
 
       .criteria li {
         display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 0 10px; padding: 9px 0;

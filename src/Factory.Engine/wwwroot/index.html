@@ -28,6 +28,19 @@
     --calm-cell: #6f6a5e;
     --alarm: #e98f82;
     --alarm-floor: #38231f;
+    --alarm-line: #6e3a32;
+    --proof-floor: #22302a;
+    --proof-text: #a9d3b2;
+    --proof-line: #3d5a45;
+    --partly-floor: #2f2c24;
+    --partly-text: #d4c9ae;
+    --partly-line: #5a5340;
+    --changes-floor: #352a1e;
+    --changes-text: #e8b98a;
+    --changes-line: #6b4f30;
+    --work-floor: #1f2731;
+    --work-line: #4a6178;
+    --waiting-line: #4a4a48;
     --diff-add: #1e3123;
     --diff-add-text: #c0e2c6;
     --diff-del: #3d2420;
@@ -334,23 +347,29 @@
 
   .card-proof:empty { display: none; }
 
-  .ticks { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; }
-
-  .ticks i { height: 4px; border-radius: 1px; background: var(--raised); }
-
-  .card:hover .ticks i { background: var(--line); }
-
-  .ticks .passed, .card:hover .ticks .passed { background: var(--tick); }
-
-  .ticks .here, .card:hover .ticks .here { background: var(--dust); }
-
-  .ticks .working, .card:hover .ticks .working { background: var(--proof); animation: working 1.6s ease-in-out infinite; }
-
-  @keyframes working { 50% { opacity: .35; } }
-
   @media (prefers-reduced-motion: reduce) {
-    .ticks .working, .card:hover .ticks .working, .working-label { animation: none; }
+    .working-label { animation: none; }
   }
+
+  /* One row per round: the round label, then one chip per step. Chips wrap after the label in a narrow card. */
+  .round-rows { display: flex; flex-direction: column; gap: 4px; }
+  .round-row { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 4px; align-items: start; }
+  .round-label { font: 12px/20px var(--display); color: var(--muted); }
+  .round-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+  .chip { padding: 0 6px; border: 1px solid; border-radius: 4px; font-size: 11px; line-height: 18px; white-space: nowrap; }
+  .chip-passed { background: var(--proof-floor); color: var(--proof-text); border-color: var(--proof-line); }
+  .chip-partly { background: var(--partly-floor); color: var(--partly-text); border-color: var(--partly-line); }
+  .chip-changes { background: var(--changes-floor); color: var(--changes-text); border-color: var(--changes-line); }
+  .chip-failed { background: var(--alarm-floor); color: var(--alarm); border-color: var(--alarm-line); }
+  .chip-running { background: var(--work-floor); color: var(--work); border-color: var(--work-line); }
+  .chip-waiting { color: var(--tick); border: 1px dashed var(--waiting-line); }
+  .chip-reason { margin-right: 6px; font-size: 12px; line-height: 20px; color: var(--muted); }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .chip-running { animation: chip-pulse 2s ease-in-out infinite; }
+  }
+
+  @keyframes chip-pulse { 50% { opacity: .55; } }
 
   /* What has proof: one cell per criterion. */
   .proof-cells { display: grid; gap: 3px; }
@@ -611,19 +630,39 @@ function standsAt(job, station) {
   return !job.parkedFor && job.station === station;
 }
 
-function progressBar(job) {
-  const index = STATIONS.indexOf(job.station);
-  const bar = element('div', 'ticks');
-  bar.setAttribute('role', 'progressbar');
-  bar.setAttribute('aria-valuemin', '1');
-  bar.setAttribute('aria-valuemax', String(STATIONS.length));
-  bar.setAttribute('aria-valuenow', String(index + 1));
-  bar.setAttribute('aria-label', `At ${stationLabel(job.station)}, station ${index + 1} of ${STATIONS.length}`);
-  STATIONS.forEach((_, step) => {
-    const kind = step < index ? 'passed' : step === index ? (isAtWork(job) ? 'working' : 'here') : '';
-    bar.append(element('i', kind));
+const STEP_STATE_WORDS = { Passed: 'passed', Partly: 'passed, criteria unverified', Changes: 'changes asked', Failed: 'failed', Running: 'running', Waiting: 'waiting' };
+
+function stepChip(step) {
+  const chip = element('span', `chip chip-${step.state.toLowerCase()}`, step.name);
+  chip.title = `${step.name}: ${step.reason ?? STEP_STATE_WORDS[step.state]}`;
+  return chip;
+}
+
+/** One row per round: R<n>, then a chip per step. `reasonOf` gives an optional short muted reason after a chip; the card passes none. */
+function roundRows(rounds, reasonOf = () => null) {
+  const rows = element('div', 'round-rows');
+  rounds.forEach(round => {
+    const row = element('div', 'round-row');
+    const steps = element('div', 'round-steps');
+    round.steps.forEach(step => steps.append(stepChip(step)));
+    const reasons = round.steps.map(reasonOf).filter(Boolean);
+    if (reasons.length > 0) steps.append(element('span', 'chip-reason', reasons.join(', ')));
+    row.append(element('span', 'round-label', `R${round.number}`), steps);
+    rows.append(row);
   });
-  return bar;
+  return rows;
+}
+
+/** The card shows the rounds of the current pass only, and nothing before round 1 starts. */
+function currentRounds(job) {
+  const rounds = job.passes.at(-1)?.rounds ?? [];
+  return rounds.length === 0 ? [] : [roundRows(rounds)];
+}
+
+function ordinal(number) {
+  const tens = number % 100;
+  const suffix = tens >= 11 && tens <= 13 ? 'th' : { 1: 'st', 2: 'nd', 3: 'rd' }[number % 10] ?? 'th';
+  return `${number}${suffix}`;
 }
 
 function jobTitle(job) {
@@ -645,6 +684,8 @@ function jobFacts(job) {
   const facts = element('p', 'card-facts');
   if (job.round > 0) facts.append(element('span', '', `Round ${job.round} of ${boardState.rounds}`));
   facts.append(element('span', '', `Touches ${job.runCount}`));
+  const feedbacks = job.passes.length - 1;
+  if (feedbacks > 0) facts.append(element('span', '', `After your ${ordinal(feedbacks)} feedback`));
   return facts;
 }
 
@@ -708,7 +749,8 @@ function proofSlot(job) {
 
 function stationCard(job) {
   const card = element('article', 'card');
-  card.append(ticketTag(job), jobTitle(job), job.station === 'You' ? proofSlot(job) : progressBar(job));
+  card.append(ticketTag(job), jobTitle(job), ...currentRounds(job));
+  if (job.station === 'You') card.append(proofSlot(job));
   if (isAtWork(job)) card.append(element('p', 'working-label', 'Agent at work'));
   if (waitsForMerge(job)) card.append(element('p', 'card-waits', `The ${boardState.displayNames.change} waits for your Merge click`));
   if (job.mergeSentAt) card.append(element('p', 'card-kind', 'Merged. Waiting for the code host to confirm.'));
@@ -1173,7 +1215,7 @@ async function pollForever() {
   setTimeout(pollForever, POLL_MILLISECONDS);
 }
 
-window.board = { get state() { return boardState; }, refresh, post, clientWords, element, capitalize, isWebAddress, waitsOnReader, waitsForMerge, isWorking, stationLabel, jobNumbers };
+window.board = { get state() { return boardState; }, refresh, post, clientWords, element, capitalize, isWebAddress, waitsOnReader, waitsForMerge, isWorking, stationLabel, jobNumbers, roundRows };
 
 buildLine();
 watchStartForm();

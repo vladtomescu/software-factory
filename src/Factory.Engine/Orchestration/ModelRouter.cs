@@ -14,6 +14,8 @@ public sealed class ModelRouter(ClientConfig config)
     public const string VerifierRole = "verifier";
     public const string CodeReviewerRole = "reviewer-code";
     public const string SecurityReviewerRole = "reviewer-security";
+    public const string CodeReviewFileName = "review-code.md";
+    public const string SecurityReviewFileName = "review-security.md";
 
     /// <summary>The risk used before the spec writer has rated the job.</summary>
     private const JobRisk UnratedRisk = JobRisk.Medium;
@@ -38,10 +40,10 @@ public sealed class ModelRouter(ClientConfig config)
     /// <summary>The reviewers of a round. The code reviewer always runs, and the security reviewer runs on the security surface. The security reviewer is the last one.</summary>
     public IReadOnlyList<ReviewerAssignment> Reviewers(JobRisk? risk, bool securitySurface)
     {
-        List<ReviewerAssignment> reviewers = [new(CodeReviewerRole, ModelFor(CodeReviewerRole, risk), "review-code.md")];
+        List<ReviewerAssignment> reviewers = [new(CodeReviewerRole, ModelFor(CodeReviewerRole, risk), CodeReviewFileName)];
         if (securitySurface)
         {
-            reviewers.Add(new(SecurityReviewerRole, ModelFor(SecurityReviewerRole, risk), "review-security.md"));
+            reviewers.Add(new(SecurityReviewerRole, ModelFor(SecurityReviewerRole, risk), SecurityReviewFileName));
         }
 
         return reviewers;

@@ -138,7 +138,8 @@ public static partial class JobFactsReader
         return hours;
     }
 
-    private static string ReadText(string path)
+    /// <summary>Reads a job file whole. A missing or locked file reads as empty text.</summary>
+    internal static string ReadText(string path)
     {
         try
         {
