@@ -88,25 +88,26 @@ public sealed class QueueService
         {
             try
             {
-                await PollAsync(cancellationToken);
+                await PollNowAsync(cancellationToken);
                 await _delay(_pollInterval, cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 return;
             }
-            catch (Exception ex)
-            {
-                Volatile.Write(ref _lastPollError, ex.Message);
-                try
-                {
-                    await _delay(_pollInterval, cancellationToken);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    return;
-                }
-            }
+        }
+    }
+
+    /// <summary>One poll as the timer runs it, and as his Refresh runs it: a poll that throws goes to <see cref="LastPollError"/> and the next poll tries again. Cancelling still throws.</summary>
+    public async Task PollNowAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await PollAsync(cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            Volatile.Write(ref _lastPollError, ex.Message);
         }
     }
 

@@ -39,9 +39,15 @@ public sealed class FactoryHost : BackgroundService
     private readonly ConcurrentDictionary<string, RunningWork> _work = new();
     private readonly ConcurrentDictionary<string, JobFault> _faults = new();
 
+    private const int RefreshIdle = 0;
+    private const int RefreshRequested = 1;
+    private const int RefreshReadingReleases = 2;
+
     private DateTimeOffset _nextChangePoll = DateTimeOffset.MinValue;
     private DateTimeOffset _nextPausedRetry = DateTimeOffset.MinValue;
     private string? _lastLoopError;
+    private int _refreshStage = RefreshIdle;
+    private HashSet<string> _refreshReleaseJobs = [];
 
     /// <param name="config">The client's settings, which <see cref="ClientConfig.Load"/> checked.</param>
     /// <param name="runner">Starts every agent run.</param>
@@ -99,6 +105,16 @@ public sealed class FactoryHost : BackgroundService
         }
 
         return Stations.TryAgain(jobId);
+    }
+
+    /// <summary>True from his Refresh until the ticket poll, the change poll and the release checks it started have all ended.</summary>
+    public bool IsRefreshing => Volatile.Read(ref _refreshStage) != RefreshIdle;
+
+    /// <summary>His Refresh: asks the loop to run the ticket poll, the change poll and a release check of every merged, unreleased job now, whatever their timers say. It returns at once. A request while a refresh runs starts nothing new.</summary>
+    /// <returns>True when this call started the refresh, false when one already runs.</returns>
+    public bool RequestRefresh()
+    {
+        return Interlocked.CompareExchange(ref _refreshStage, RefreshRequested, RefreshIdle) == RefreshIdle;
     }
 
     /// <summary>The problem of the loop's last pass, or null when it worked. The loop keeps going, and the board shows the text.</summary>
@@ -159,6 +175,11 @@ public sealed class FactoryHost : BackgroundService
         RemoveFinishedWork();
         StartActionStops(cancellationToken);
 
+        if (Volatile.Read(ref _refreshStage) == RefreshRequested)
+        {
+            await RunRefreshPollsAsync(cancellationToken);
+        }
+
         DateTimeOffset now = DateTimeOffset.UtcNow;
         if (now >= _nextChangePoll)
         {
@@ -176,6 +197,39 @@ public sealed class FactoryHost : BackgroundService
         StartDeliveries(cancellationToken);
         StartReleaseChecks(now, cancellationToken);
         StartStations(cancellationToken);
+        EndRefreshWhenReleasesRead(now);
+    }
+
+    /// <summary>The loop runs the polls of a refresh itself, so the change poll never meets a station run that starts after it looked at the job. The release checks follow as tracked work through <see cref="StartReleaseChecks"/>, because <see cref="ReleaseService.MakeAllDue"/> makes each due. The stage moves on even when a poll throws, so a failure never leaves the board refreshing.</summary>
+    private async Task RunRefreshPollsAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            Releases.MakeAllDue();
+            _nextChangePoll = DateTimeOffset.UtcNow + _timings.ChangePoll;
+            await Task.WhenAll(Queue.PollNowAsync(cancellationToken), Delivery.PollAsync(_work.Keys.ToHashSet(), cancellationToken));
+            StartWrapUps(cancellationToken);
+        }
+        finally
+        {
+            _refreshReleaseJobs = [.. Releases.GetDueChecks(DateTimeOffset.UtcNow).Select(job => job.Id)];
+            Volatile.Write(ref _refreshStage, RefreshReadingReleases);
+        }
+    }
+
+    /// <summary>The refresh ends once each job it waits for has run its check. A job that cannot start now, because a fault holds it back, is not waited for.</summary>
+    private void EndRefreshWhenReleasesRead(DateTimeOffset now)
+    {
+        if (Volatile.Read(ref _refreshStage) != RefreshReadingReleases)
+        {
+            return;
+        }
+
+        HashSet<string> due = [.. Releases.GetDueChecks(now).Select(job => job.Id)];
+        if (_refreshReleaseJobs.All(id => !_work.ContainsKey(id) && (!due.Contains(id) || !IsFree(id))))
+        {
+            Volatile.Write(ref _refreshStage, RefreshIdle);
+        }
     }
 
     /// <summary>A release check reads the code host, so it runs as tracked work and the loop goes on. Each job waits the client's release interval between two checks.</summary>

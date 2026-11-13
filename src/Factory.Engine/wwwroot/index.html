@@ -518,6 +518,7 @@
   <div class="queue-control">
     <p id="queue-state" class="queue-state" hidden>Queue paused</p>
     <button id="queue-button" class="button" type="button">Pause queue</button>
+    <button id="refresh-button" class="button" type="button" title="Read the tickets, the changes and the releases now, without waiting for their timers.">Refresh</button>
   </div>
   <form id="start-form" class="start-form">
     <label id="start-label" for="start-address">Address</label>
@@ -543,6 +544,7 @@
 
 const DEFAULT_BOARD_TITLE = 'Factory board';
 const POLL_MILLISECONDS = 3000;
+const REFRESH_WATCH_MILLISECONDS = 400;
 const STATIONS = ['Queue', 'Spec', 'Build', 'Verify', 'Review', 'You', 'Deliver'];
 /** The column names that differ from the engine's station names. */
 const STATION_LABELS = { Deliver: 'Posted, not merged' };
@@ -1148,6 +1150,35 @@ function watchQueueControl() {
   button.addEventListener('click', () => act(button, () => post(boardState?.isQueuePaused ? '/api/queue/resume' : '/api/queue/pause')));
 }
 
+/** The state says whether a refresh runs, so a second tab shows the working state too. */
+function renderRefreshControl(isRefreshing) {
+  const button = document.getElementById('refresh-button');
+  button.disabled = isRefreshing;
+  button.textContent = isRefreshing ? 'Refreshing…' : 'Refresh';
+}
+
+/** The route answers at once, so the page reads the state until the engine says the reads ended. */
+async function runRefresh(button) {
+  showStartError(null);
+  button.disabled = true;
+  button.textContent = 'Refreshing…';
+  try {
+    await post('/api/refresh');
+    do {
+      await new Promise(resolve => setTimeout(resolve, REFRESH_WATCH_MILLISECONDS));
+      await refresh();
+    } while (boardState?.isRefreshing && !engineUnreachable);
+  } catch (error) {
+    showStartError(error.message);
+  }
+  renderRefreshControl(Boolean(boardState?.isRefreshing));
+}
+
+function watchRefreshControl() {
+  const button = document.getElementById('refresh-button');
+  button.addEventListener('click', () => runRefresh(button));
+}
+
 function watchProjectFilter() {
   document.getElementById('backlog-project').addEventListener('change', event => chooseBacklogProject(event.target.value));
 }
@@ -1156,6 +1187,7 @@ function render(state) {
   const focusKey = document.activeElement?.dataset?.key;
   renderStartForm(state.displayNames);
   renderQueueControl(state.isQueuePaused);
+  renderRefreshControl(state.isRefreshing);
   renderPanelLinks(state.panels);
   renderGauges(state.jobs);
   renderStations(state);
@@ -1226,6 +1258,7 @@ window.board = { get state() { return boardState; }, refresh, post, clientWords,
 buildLine();
 watchStartForm();
 watchQueueControl();
+watchRefreshControl();
 watchProjectFilter();
 pollForever();
 </script>

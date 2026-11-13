@@ -199,6 +199,21 @@ public sealed class ReleaseServiceTests : IDisposable
         Assert.True(_store.Load(JobId)!.IsReleased);
     }
 
+    [Fact]
+    public async Task MakeAllDue_JobCheckedJustNow_IsDueAtOnce()
+    {
+        SaveMerged();
+        MarkWrappedUp();
+        _results.Enqueue(Answer(released: false));
+        ReleaseService service = NewService();
+        await service.CheckAsync(JobId);
+        Assert.Empty(service.GetDueChecks(DateTimeOffset.UtcNow));
+
+        service.MakeAllDue();
+
+        Assert.Equal([JobId], service.GetDueChecks(DateTimeOffset.UtcNow).Select(job => job.Id));
+    }
+
     private ReleaseService NewService()
     {
         return new ReleaseService(_store, _machine, FakeReleaseState, Interval);

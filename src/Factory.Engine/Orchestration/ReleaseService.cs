@@ -44,6 +44,12 @@ public sealed class ReleaseService
             .ToList();
     }
 
+    /// <summary>Drops every wait, so each merged, unreleased job is due at its next look. His Refresh uses it to read all of them now.</summary>
+    public void MakeAllDue()
+    {
+        _nextChecks.Clear();
+    }
+
     /// <summary>Asks the client's release script about one merged job and moves it when its change reached a release. A script that fails or prints no answer leaves the job as it is until the next interval.</summary>
     public async Task CheckAsync(string jobId, CancellationToken cancellationToken = default)
     {

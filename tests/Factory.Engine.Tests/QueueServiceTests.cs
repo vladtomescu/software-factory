@@ -62,6 +62,35 @@ public sealed class QueueServiceTests : IDisposable
             : Success(match.DeepClone()));
     }
 
+    [Fact]
+    public async Task PollNowAsync_ScriptThrows_RecordsTheErrorAndTheNextPollClearsIt()
+    {
+        bool fail = true;
+        QueueService queue = new(
+            (url, token) => fail ? throw new InvalidOperationException("tickets read broke") : FakeTickets(url, token),
+            new JobStore(_root),
+            new JobStateMachine(),
+            1);
+
+        await queue.PollNowAsync(CancellationToken.None);
+        Assert.Equal("tickets read broke", queue.LastPollError);
+
+        fail = false;
+        await queue.PollNowAsync(CancellationToken.None);
+
+        Assert.Null(queue.LastPollError);
+    }
+
+    [Fact]
+    public async Task PollNowAsync_Cancelled_Throws()
+    {
+        QueueService queue = NewQueue();
+        using CancellationTokenSource cancelled = new();
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queue.PollNowAsync(cancelled.Token));
+    }
+
     private QueueService NewQueue(int concurrency = 1, Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         return new QueueService(FakeTickets, new JobStore(_root), new JobStateMachine(), concurrency, delay: delay);
