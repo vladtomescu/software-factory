@@ -286,9 +286,9 @@
   /* The project tag stays calm: a thin outline and no fill. */
   .card-tag-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; font-weight: 500; line-height: 1.3; color: var(--dust); }
 
-  .project-tag { padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; overflow-wrap: anywhere; }
+  .project-tag { display: inline-flex; align-items: center; min-height: 22px; padding: 0 7px; border: 1px solid var(--line); border-radius: 4px; line-height: 1; overflow-wrap: anywhere; }
 
-  .card-number { color: var(--muted); }
+  .card-number { display: inline-flex; align-items: center; min-height: 22px; font-size: 15px; line-height: 1; font-variant-numeric: tabular-nums; color: var(--work); }
 
   /* One row when the card has room; two aligned pairs (Risk, Size / Time, Cost) in a narrow card. */
   .facts-box { container-type: inline-size; }

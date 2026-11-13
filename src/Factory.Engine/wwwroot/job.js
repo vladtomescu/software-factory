@@ -1468,6 +1468,7 @@
         border-top: 1px solid var(--line); border-radius: 0 0 13px 13px; background: var(--raised);
       }
       .decide-row { display: flex; gap: 10px; }
+      .decide-row > .button { flex: 1 1 0; min-width: 0; }
       .primary-decision {
         flex: 1 1 auto; min-height: 48px; border-color: var(--chalk); background: var(--chalk); color: var(--night);
         font: 600 19px/1 var(--display);
