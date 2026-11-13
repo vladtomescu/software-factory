@@ -418,6 +418,12 @@
   /* A merged job holds a card-title link, so it needs a positioned box for that link's layer. */
   .merged-item { position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 6px 0 6px 10px; border-left: 3px solid var(--line); font-size: 14px; line-height: 1.4; }
 
+  /* In the drawer the facts strip stays compact: four cells packed to the left, smaller values. */
+  :is(.merged-item, .bay) .facts-strip { grid-template-columns: repeat(4, auto); justify-content: start; padding-top: 6px; }
+  :is(.merged-item, .bay) .fact-value { font-size: 14px; }
+  :is(.merged-item, .bay) .fact-value small { font-size: 11px; }
+  .merged-item .facts-box { max-width: 300px; }
+
   .empty-note { color: var(--dust); }
 
   /* A parked job stands in a bay marked on the floor. */
@@ -858,7 +864,7 @@ function parkedCard(job) {
   const facts = jobFacts(job);
   facts.prepend(element('span', '', `Stopped at ${job.station}`));
   const bay = element('article', 'bay');
-  bay.append(bayColumn(ticketTag(job), jobTitle(job)), why, canTryAgain(job) ? bayColumn(facts, tryAgainControl(job)) : bayColumn(facts));
+  bay.append(bayColumn(ticketTag(job), jobTitle(job)), why, canTryAgain(job) ? bayColumn(facts, jobNumbers(job), tryAgainControl(job)) : bayColumn(facts, jobNumbers(job)));
   return bay;
 }
 
@@ -868,7 +874,7 @@ function mergedItem(job) {
   item.append(ticketTag(job), jobTitle(job));
   if (isWorking(job)) item.append(element('p', 'working-label', 'Findings run'));
   if (job.changeUrl) item.append(changeLink(job));
-  item.append(...jobAlerts(job));
+  item.append(...jobAlerts(job), jobNumbers(job));
   return item;
 }
 
@@ -909,7 +915,7 @@ function rejectedCard(job) {
   const facts = jobFacts(job);
   facts.prepend(element('span', '', `Rejected at ${job.station}`));
   const bay = element('article', 'bay');
-  bay.append(bayColumn(ticketTag(job), jobTitle(job)), bayColumn(...jobAlerts(job)), bayColumn(facts, retry));
+  bay.append(bayColumn(ticketTag(job), jobTitle(job)), bayColumn(...jobAlerts(job)), bayColumn(facts, jobNumbers(job), retry));
   return bay;
 }
 
