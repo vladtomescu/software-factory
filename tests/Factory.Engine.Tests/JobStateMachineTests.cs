@@ -587,6 +587,21 @@ public class JobStateMachineTests
     }
 
     [Fact]
+    public void BuilderModel_ClientStepUp_StepsFromItsFirstModelToItsSecond()
+    {
+        BuilderStepUp stepUp = new("gpt-small", "gpt-large");
+        JobRecord job = States["Build"] with { RoutedBuilderModel = "gpt-small" };
+        Assert.Equal("gpt-small", JobStateMachine.BuilderModel(job, stepUp));
+
+        job = _machine.Apply(job, new JobMove.FailRound("gate failed"));
+        job = _machine.Apply(job, new JobMove.FailRound("gate failed"));
+
+        Assert.Equal("gpt-large", JobStateMachine.BuilderModel(job, stepUp));
+        Assert.Equal("gpt-small", JobStateMachine.BuilderModel(job with { RoutedBuilderModel = "gpt-small" }, BuilderStepUp.Default));
+        Assert.Equal(Sonnet, JobStateMachine.BuilderModel(job with { RoutedBuilderModel = Sonnet }, stepUp));
+    }
+
+    [Fact]
     public void BuilderModel_RoutedToOpus_StaysOpusEveryRound()
     {
         JobRecord job = States["Build"] with { RoutedBuilderModel = Opus };

@@ -1,0 +1,7 @@
+Reading additional input from stdin...
+2026-11-13T11:44:51.561173Z ERROR codex_core::session::session: failed to load skill C:\Users\User\.codex\skills\structured-workflow-autopilot\SKILL.md: missing YAML frontmatter delimited by ---
+2026-11-13T11:44:51.561230Z ERROR codex_core::session::session: failed to load skill C:\Users\User\.codex\skills\structured-workflow-continue\SKILL.md: missing YAML frontmatter delimited by ---
+2026-11-13T11:44:51.561238Z ERROR codex_core::session::session: failed to load skill C:\Users\User\.codex\skills\structured-workflow-finish\SKILL.md: missing YAML frontmatter delimited by ---
+2026-11-13T11:44:51.561245Z ERROR codex_core::session::session: failed to load skill C:\Users\User\.codex\skills\structured-workflow-list\SKILL.md: missing YAML frontmatter delimited by ---
+2026-11-13T11:44:51.563878Z ERROR codex_core::session::session: failed to load skill C:\Users\User\.codex\skills\structured-workflow-start\SKILL.md: missing YAML frontmatter delimited by ---
+2026-11-13T11:44:51.563892Z ERROR codex_core::session::session: failed to load skill C:\Users\User\.codex\skills\structured-workflow-status\SKILL.md: missing YAML frontmatter delimited by ---

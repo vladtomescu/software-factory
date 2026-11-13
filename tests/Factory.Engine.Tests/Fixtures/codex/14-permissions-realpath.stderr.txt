@@ -1,0 +1,8 @@
+Reading additional input from stdin...
+2026-11-13T11:50:10.417387Z ERROR codex_core::session::session: failed to load skill C:\Users\User\.codex\skills\structured-workflow-autopilot\SKILL.md: missing YAML frontmatter delimited by ---
+2026-11-13T11:50:10.417437Z ERROR codex_core::session::session: failed to load skill C:\Users\User\.codex\skills\structured-workflow-continue\SKILL.md: missing YAML frontmatter delimited by ---
+2026-11-13T11:50:10.417445Z ERROR codex_core::session::session: failed to load skill C:\Users\User\.codex\skills\structured-workflow-finish\SKILL.md: missing YAML frontmatter delimited by ---
+2026-11-13T11:50:10.417451Z ERROR codex_core::session::session: failed to load skill C:\Users\User\.codex\skills\structured-workflow-list\SKILL.md: missing YAML frontmatter delimited by ---
+2026-11-13T11:50:10.420099Z ERROR codex_core::session::session: failed to load skill C:\Users\User\.codex\skills\structured-workflow-start\SKILL.md: missing YAML frontmatter delimited by ---
+2026-11-13T11:50:10.420112Z ERROR codex_core::session::session: failed to load skill C:\Users\User\.codex\skills\structured-workflow-status\SKILL.md: missing YAML frontmatter delimited by ---
+2026-11-13T11:50:19.281070Z ERROR codex_core::tools::router: error=patch rejected: writing outside of the project; rejected by user approval settings

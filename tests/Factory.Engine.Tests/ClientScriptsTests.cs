@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Factory.Engine.Clients;
 using Factory.Engine.Jobs;
+using Factory.Engine.Runs;
 using Xunit;
 
 namespace Factory.Engine.Tests;
@@ -671,6 +672,98 @@ public sealed class ClientScriptsTests : IDisposable
         EditConfig(root => root["denyRules"] = new JsonArray(rule));
 
         Assert.Equal([rule], ClientConfig.Load(_clientFolder).DenyRules);
+    }
+
+    [Fact]
+    public void Load_NoRunnerStepUpOrPrices_TakesClaudeSonnetToOpusAndNoPrices()
+    {
+        ClientConfig config = ClientConfig.Load(_clientFolder);
+
+        Assert.Equal("claude", config.Runner);
+        Assert.Equal(new BuilderStepUp("sonnet", "opus"), config.StepUp);
+        Assert.Empty(config.Prices);
+    }
+
+    [Theory]
+    [InlineData("claude")]
+    [InlineData("codex")]
+    [InlineData("opencode")]
+    public void Load_KnownRunner_ReadsIt(string runner)
+    {
+        EditConfig(root => root["runner"] = runner);
+
+        Assert.Equal(runner, ClientConfig.Load(_clientFolder).Runner);
+    }
+
+    [Theory]
+    [InlineData("\"gemini\"")]
+    [InlineData("\"Claude\"")]
+    [InlineData("\"\"")]
+    [InlineData("3")]
+    public void Load_UnknownRunner_NamesTheField(string value)
+    {
+        EditConfig(root => root["runner"] = JsonNode.Parse(value));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'runner'", ex.Message);
+    }
+
+    [Fact]
+    public void Load_WriteDenyRuleOnCodex_IsRefusedBecauseItsSandboxCannotDenyAPath()
+    {
+        EditConfig(root =>
+        {
+            root["runner"] = "codex";
+            root["denyRules"] = new JsonArray("Write(secrets/**)");
+        });
+
+        ClientConfigException exception = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+        Assert.Contains("Codex's sandbox", exception.Message);
+    }
+
+    [Fact]
+    public void Load_StepUp_ReadsBothModels()
+    {
+        EditConfig(root => root["stepUp"] = new JsonObject { ["from"] = "gpt-small", ["to"] = "gpt-large" });
+
+        Assert.Equal(new BuilderStepUp("gpt-small", "gpt-large"), ClientConfig.Load(_clientFolder).StepUp);
+    }
+
+    [Theory]
+    [InlineData("{\"from\":\"sonnet\"}", "'stepUp.to'")]
+    [InlineData("{\"from\":\" \",\"to\":\"opus\"}", "'stepUp.from'")]
+    [InlineData("\"opus\"", "'stepUp'")]
+    public void Load_IncompleteStepUp_NamesTheField(string value, string namedField)
+    {
+        EditConfig(root => root["stepUp"] = JsonNode.Parse(value));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains(namedField, ex.Message);
+    }
+
+    [Fact]
+    public void Load_Prices_ReadsEachModel()
+    {
+        EditConfig(root => root["prices"] = JsonNode.Parse("{\"gpt-small\":{\"input\":1.25,\"cachedInput\":0.125,\"output\":10}}"));
+
+        Assert.Equal(new ModelPrice(1.25m, 0.125m, 10m), ClientConfig.Load(_clientFolder).Prices["gpt-small"]);
+    }
+
+    [Theory]
+    [InlineData("{\"gpt-small\":{\"input\":1,\"output\":2}}", "'prices.gpt-small.cachedInput'")]
+    [InlineData("{\"gpt-small\":{\"input\":-1,\"cachedInput\":0,\"output\":2}}", "'prices.gpt-small.input'")]
+    [InlineData("{\"gpt-small\":{\"input\":\"1\",\"cachedInput\":0,\"output\":2}}", "'prices.gpt-small.input'")]
+    [InlineData("{\"gpt-small\":3}", "'prices.gpt-small.input'")]
+    [InlineData("[]", "'prices'")]
+    public void Load_InvalidPrice_NamesTheField(string value, string namedField)
+    {
+        EditConfig(root => root["prices"] = JsonNode.Parse(value));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains(namedField, ex.Message);
     }
 
     [Fact]

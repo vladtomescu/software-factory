@@ -74,10 +74,17 @@ public sealed partial record ClientConfig
     private const string ReleaseScriptField = "releaseScript";
     private const string ReleasePollField = "releasePollMinutes";
     private const string ProjectNamesField = "projectNames";
+    private const string RunnerField = "runner";
+    private const string StepUpField = "stepUp";
+    private const string PricesField = "prices";
     private const char ProjectNumberSeparator = '#';
     private const char ProjectPathSeparator = '/';
 
     public const double DefaultReleasePollMinutes = 30;
+    public const string DefaultRunner = ClaudeRunner.RunnerName;
+
+    /// <summary>The runners a client can name in <c>runner</c>.</summary>
+    public static readonly IReadOnlyList<string> Runners = [ClaudeRunner.RunnerName, CodexRunner.RunnerName, OpenCodeRunner.RunnerName];
 
     /// <summary>The six scripts every client provides.</summary>
     public static readonly IReadOnlyList<string> RequiredScripts =
@@ -120,6 +127,8 @@ public sealed partial record ClientConfig
     private static readonly string[] RequiredPanelFields = ["name", "title", "collectScript", "prompt", "outputFile"];
     private static readonly string[] RequiredActionFields = ["name", "label", "startScript", "stopScript"];
     private static readonly string[] RiskFields = ["low", "medium", "high"];
+    private static readonly string[] StepUpFields = ["from", "to"];
+    private static readonly string[] PriceFields = ["input", "cachedInput", "output"];
 
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
@@ -178,6 +187,15 @@ public sealed partial record ClientConfig
 
     /// <summary>Display name per project path. Optional in <c>client.json</c>: a project missing from it shows the last segment of its path.</summary>
     public IReadOnlyDictionary<string, string> ProjectNames { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>The agent runner of every run: <c>claude</c>, <c>codex</c> or <c>opencode</c>. Optional in <c>client.json</c>.</summary>
+    public string Runner { get; init; } = DefaultRunner;
+
+    /// <summary>The builder's step-up after failed rounds. Optional in <c>client.json</c>.</summary>
+    public BuilderStepUp StepUp { get; init; } = BuilderStepUp.Default;
+
+    /// <summary>The list price per model name, used only for a reply that holds tokens but no cost. Optional in <c>client.json</c>.</summary>
+    public IReadOnlyDictionary<string, ModelPrice> Prices { get; init; } = new Dictionary<string, ModelPrice>();
 
     /// <summary>The folder the config was loaded from.</summary>
     public string ClientFolder { get; init; } = string.Empty;
@@ -300,6 +318,9 @@ public sealed partial record ClientConfig
             throw new ClientConfigException($"Client config field '{ScriptTimeLimitField}' must be a number above 0.");
         }
 
+        ValidateRunner(root);
+        ValidateStepUp(root);
+        ValidatePrices(root);
         RequireTextWhenPresent(root, BoardTitleField);
         RequireTextWhenPresent(root, MergeScriptField);
         RequireTextWhenPresent(root, ReleaseScriptField);
@@ -377,10 +398,18 @@ public sealed partial record ClientConfig
             throw new ClientConfigException($"Client config field '{DenyRulesField}' must be an array.");
         }
 
+        string runner = root[RunnerField]?.GetValue<string>() ?? DefaultRunner;
+        Func<string, string?>? runnerCheck = runner switch
+        {
+            ClaudeRunner.RunnerName => ClaudeRunner.FindDenyProblem,
+            CodexRunner.RunnerName => CodexRunner.FindDenyProblem,
+            _ => null,
+        };
+
         foreach (JsonNode? rule in rules)
         {
             string text = rule?.ToString() ?? string.Empty;
-            string? problem = AllowListGuard.FindDenyProblem(text);
+            string? problem = AllowListGuard.FindDenyProblem(text) ?? runnerCheck?.Invoke(text);
             if (problem is not null)
             {
                 throw new ClientConfigException($"Client config field '{DenyRulesField}' has the rule '{text}', which is refused. {problem}");
@@ -492,6 +521,63 @@ public sealed partial record ClientConfig
             if (!(name is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text)))
             {
                 throw new ClientConfigException($"Client config field '{ProjectNamesField}.{path}' must be text that is not blank.");
+            }
+        }
+    }
+
+    private static void ValidateRunner(JsonObject root)
+    {
+        if (!root.ContainsKey(RunnerField))
+        {
+            return;
+        }
+
+        bool known = root[RunnerField] is JsonValue value && value.TryGetValue(out string? runner) && Runners.Contains(runner, StringComparer.Ordinal);
+        if (!known)
+        {
+            throw new ClientConfigException($"Client config field '{RunnerField}' must be one of {string.Join(", ", Runners)}.");
+        }
+    }
+
+    private static void ValidateStepUp(JsonObject root)
+    {
+        if (!root.ContainsKey(StepUpField))
+        {
+            return;
+        }
+
+        if (root[StepUpField] is not JsonObject stepUp)
+        {
+            throw new ClientConfigException($"Client config field '{StepUpField}' must be an object with {string.Join(" and ", StepUpFields)}.");
+        }
+
+        foreach (string field in StepUpFields)
+        {
+            RequireField(stepUp, field, $"{StepUpField}.{field}");
+        }
+    }
+
+    private static void ValidatePrices(JsonObject root)
+    {
+        if (!root.ContainsKey(PricesField))
+        {
+            return;
+        }
+
+        if (root[PricesField] is not JsonObject prices)
+        {
+            throw new ClientConfigException($"Client config field '{PricesField}' must be an object of model names and prices.");
+        }
+
+        foreach ((string model, JsonNode? price) in prices)
+        {
+            foreach (string field in PriceFields)
+            {
+                bool valid = (price as JsonObject)?[field] is JsonValue value && value.TryGetValue(out decimal amount) && amount >= 0;
+                if (!valid)
+                {
+                    throw new ClientConfigException($"Client config field '{PricesField}.{model}.{field}' must be a number of USD per million tokens, 0 or above.");
+                }
             }
         }
     }

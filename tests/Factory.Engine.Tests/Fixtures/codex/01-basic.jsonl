@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"00000000-0000-0000-0000-000000000104"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"My current working folder is `W:\\Temp\\sf-runner-probe\\client\\jobs\\j1\\worktree`. PINEAPPLE"}}
+{"type":"turn.completed","usage":{"input_tokens":16304,"cached_input_tokens":11136,"cache_write_input_tokens":0,"output_tokens":33,"reasoning_output_tokens":0}}

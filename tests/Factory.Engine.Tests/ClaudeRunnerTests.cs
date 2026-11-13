@@ -199,7 +199,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     [Fact]
     public void ResolveRunFile_Placeholders_BecomeForwardSlashPaths()
     {
-        string resolved = ClaudeRunner.ResolveRunFile("""{"command":"guard -JobFolder \"{jobFolder}\" -Worktree \"{worktree}\""}""", CreateRequest());
+        string resolved = RunRules.ResolveRunFile("""{"command":"guard -JobFolder \"{jobFolder}\" -Worktree \"{worktree}\""}""", CreateRequest());
 
         string jobSlashes = _jobFolder.Replace('\\', '/');
         string worktreeSlashes = _worktree.Replace('\\', '/');

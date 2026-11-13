@@ -26,7 +26,7 @@ PanelService panels;
 try
 {
     config = ClientConfig.Load(clientFolder);
-    ClaudeRunner runner = new(arguments["claude"] ?? "claude");
+    IAgentRunner runner = new PricedRunner(BuildRunner(config, arguments), config.Prices);
     factory = new FactoryHost(config, runner, Path.Combine(AppContext.BaseDirectory, AgentsFolderName));
     panels = new PanelService(config, new ClientScripts(config).CollectPanelAsync, runner);
 }
@@ -83,5 +83,17 @@ await factory.StopAsync(CancellationToken.None);
 await panels.DisposeAsync();
 
 return 0;
+
+// ClientConfig.Runners lists the runners a client can name, so the last arm guards a name added there and not here.
+static IAgentRunner BuildRunner(ClientConfig config, IConfiguration arguments)
+{
+    return config.Runner switch
+    {
+        ClaudeRunner.RunnerName => new ClaudeRunner(arguments["claude"] ?? "claude"),
+        CodexRunner.RunnerName => new CodexRunner(arguments["codex"] ?? "codex"),
+        OpenCodeRunner.RunnerName => new OpenCodeRunner(arguments["opencode"] ?? "opencode"),
+        _ => throw new ClientConfigException($"Client config field 'runner' names '{config.Runner}', and the engine has no runner by that name."),
+    };
+}
 
 public partial class Program;

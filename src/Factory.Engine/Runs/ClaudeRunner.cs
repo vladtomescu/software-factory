@@ -8,8 +8,8 @@ namespace Factory.Engine.Runs;
 /// <remarks>The argument order follows the engine combination probe. The prompt comes right after <c>-p</c>, because <c>--add-dir</c>, <c>--allowedTools</c> and <c>--disallowedTools</c> are variadic and swallow a trailing prompt; all three use the <c>=</c> form with one value. The role text travels through <c>--append-system-prompt-file</c>, so its length cannot break the command line. The child gets no <c>CLAUDE*</c> or <c>ANTHROPIC*</c> variable, so it uses the stored login, and its stdin is closed.</remarks>
 public sealed class ClaudeRunner : IAgentRunner
 {
-    public const string WorktreePlaceholder = "{worktree}";
-    public const string JobFolderPlaceholder = "{jobFolder}";
+    /// <summary>The runner's name in <c>client.json</c> and in its tool note file name.</summary>
+    public const string RunnerName = "claude";
 
     private const string WriteRulePrefix = "Write(";
     private const string EditRulePrefix = "Edit(";
@@ -17,11 +17,15 @@ public sealed class ClaudeRunner : IAgentRunner
     private static readonly string[] RemovedVariablePrefixes = ["CLAUDE", "ANTHROPIC"];
 
     private readonly string _claudePath;
+    private readonly string _toolNoteFile;
 
-    public ClaudeRunner(string claudePath = "claude")
+    /// <param name="claudePath">The claude executable.</param>
+    /// <param name="toolNoteFile">The Claude tool note. Null takes <c>agents/tools-claude.md</c> next to the program.</param>
+    public ClaudeRunner(string claudePath = "claude", string? toolNoteFile = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(claudePath);
         _claudePath = claudePath;
+        _toolNoteFile = toolNoteFile ?? RolePrompt.DefaultToolNoteFile(RunnerName);
     }
 
     public async Task<RunResult> RunAsync(AgentRunRequest request, CancellationToken cancellationToken = default)
@@ -35,7 +39,7 @@ public sealed class ClaudeRunner : IAgentRunner
         try
         {
             Directory.CreateDirectory(request.JobFolder);
-            File.WriteAllText(promptFile, BuildSystemPrompt(request), new UTF8Encoding(false));
+            File.WriteAllText(promptFile, RolePrompt.Compose(request, _toolNoteFile), new UTF8Encoding(false));
             WriteResolvedCopy(request.McpConfigFile, mcpConfigFile, request);
             WriteResolvedCopy(request.SettingsFile, settingsFile, request);
         }
@@ -90,26 +94,12 @@ public sealed class ClaudeRunner : IAgentRunner
         ArgumentException.ThrowIfNullOrWhiteSpace(request.JobFolder);
         ArgumentException.ThrowIfNullOrWhiteSpace(promptFile);
 
-        string worktree = ToForwardSlashes(request.WorktreeFolder);
-        string jobFolder = ToForwardSlashes(request.JobFolder);
-        string startFolder = ToForwardSlashes(request.ClientRoot);
-        List<string> rules = [];
-        foreach (string rule in request.AllowList)
-        {
-            string resolved = rule.Replace(WorktreePlaceholder, worktree, StringComparison.Ordinal).Replace(JobFolderPlaceholder, jobFolder, StringComparison.Ordinal).Trim();
-            string? problem = AllowListGuard.FindProblem(rule) ?? AllowListGuard.FindProblem(resolved, jobFolder, startFolder);
-            if (problem is not null)
-            {
-                throw new ArgumentException($"Allow rule '{rule}' is refused. {problem}", nameof(request));
-            }
-
-            rules.Add(ToClaudeRule(resolved));
-        }
+        List<string> rules = [.. RunRules.ResolveAllowList(request).Select(ToClaudeRule)];
 
         return
         [
             "-p",
-            BuildPrompt(request),
+            RolePrompt.BuildTaskPrompt(request),
             "--model",
             request.Model,
             "--output-format",
@@ -146,17 +136,6 @@ public sealed class ClaudeRunner : IAgentRunner
         return [.. arguments];
     }
 
-    /// <summary>Replaces <c>{worktree}</c> and <c>{jobFolder}</c> in a client run file with those paths in forward slashes, so the text stays valid JSON.</summary>
-    public static string ResolveRunFile(string text, AgentRunRequest request)
-    {
-        ArgumentNullException.ThrowIfNull(text);
-        ArgumentNullException.ThrowIfNull(request);
-
-        return text
-            .Replace(WorktreePlaceholder, ToForwardSlashes(request.WorktreeFolder), StringComparison.Ordinal)
-            .Replace(JobFolderPlaceholder, ToForwardSlashes(request.JobFolder), StringComparison.Ordinal);
-    }
-
     private static void WriteResolvedCopy(string? sourceFile, string? targetFile, AgentRunRequest request)
     {
         if (sourceFile is null || targetFile is null)
@@ -164,23 +143,24 @@ public sealed class ClaudeRunner : IAgentRunner
             return;
         }
 
-        File.WriteAllText(targetFile, ResolveRunFile(File.ReadAllText(sourceFile), request), new UTF8Encoding(false));
+        File.WriteAllText(targetFile, RunRules.ResolveRunFile(File.ReadAllText(sourceFile), request), new UTF8Encoding(false));
     }
 
     private static string[] BuildDenyArguments(AgentRunRequest request)
     {
-        foreach (string rule in request.DenyRules)
-        {
-            string? problem = AllowListGuard.FindDenyProblem(rule);
-            if (problem is not null)
-            {
-                throw new ArgumentException($"Deny rule '{rule}' is refused. {problem}", nameof(request));
-            }
-        }
+        IReadOnlyList<string> rules = RunRules.CheckDenyRules(request, FindDenyProblem);
 
-        return request.DenyRules.Count == 0
-            ? []
-            : ["--disallowedTools=" + string.Join(',', request.DenyRules.Select(rule => rule.Trim()).Distinct(StringComparer.Ordinal))];
+        return rules.Count == 0 ? [] : ["--disallowedTools=" + string.Join(',', rules)];
+    }
+
+    /// <summary>Returns why Claude cannot enforce a deny rule, or null. The client config checks it at load for a Claude client, and the runner checks it again before each start.</summary>
+    public static string? FindDenyProblem(string rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        string trimmed = rule.Trim();
+        bool isWritePathRule = trimmed.StartsWith(WriteRulePrefix, StringComparison.OrdinalIgnoreCase);
+
+        return isWritePathRule ? "Claude did not match a Write rule with a path when measured. Use Edit(path)." : null;
     }
 
     /// <summary>Claude accepts a <c>Write(path)</c> rule but never matches it, so the run is denied. An <c>Edit(path)</c> rule covers the Write tool on that path.</summary>
@@ -208,25 +188,6 @@ public sealed class ClaudeRunner : IAgentRunner
         }
 
         return startInfo;
-    }
-
-    private static string BuildPrompt(AgentRunRequest request)
-    {
-        string prompt = $"Do the work your role prompt describes. Job folder: {request.JobFolder}. Worktree: {request.WorktreeFolder}.";
-
-        return request.TaskNote is null ? prompt : prompt + " " + request.TaskNote;
-    }
-
-    private static string BuildSystemPrompt(AgentRunRequest request)
-    {
-        return string.IsNullOrWhiteSpace(request.ClientAddition)
-            ? request.CommonPrompt
-            : request.CommonPrompt.TrimEnd() + "\n\n" + request.ClientAddition.Trim();
-    }
-
-    private static string ToForwardSlashes(string path)
-    {
-        return path.Replace('\\', '/').TrimEnd('/');
     }
 
     private static void DeleteQuietly(string? path)

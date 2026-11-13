@@ -12,7 +12,7 @@ public static class AllowListGuard
     /// <summary>Returns why a rule from the client config is refused, or null when it is accepted.</summary>
     public static string? FindProblem(string rule)
     {
-        return FindProblem(rule, ClaudeRunner.JobFolderPlaceholder, null);
+        return FindProblem(rule, RunRules.JobFolderPlaceholder, null);
     }
 
     /// <summary>Returns why a rule is refused, or null when it is accepted.</summary>
@@ -36,24 +36,19 @@ public static class AllowListGuard
         };
     }
 
-    /// <summary>Returns why a deny rule is refused, or null when it is accepted. A deny rule may name any tool or path, because it only takes access away. The check refuses a rule that would silently block nothing.</summary>
+    /// <summary>Returns why a deny rule is refused, or null when it is accepted. A deny rule may name any tool or path, because it only takes access away. The check refuses a rule that would silently block nothing. A runner adds its own check for a rule it cannot enforce.</summary>
     public static string? FindDenyProblem(string rule)
     {
         ArgumentNullException.ThrowIfNull(rule);
         string trimmed = rule.Trim();
-        if (!TryParse(trimmed, out string tool, out _))
+        if (!TryParse(trimmed, out _, out _))
         {
             return "It must be one tool name, with at most one argument in brackets.";
         }
 
-        if (trimmed.Contains(ClaudeRunner.WorktreePlaceholder, StringComparison.Ordinal) || trimmed.Contains(ClaudeRunner.JobFolderPlaceholder, StringComparison.Ordinal))
-        {
-            return "Deny rules are the same for every job, so a placeholder would stay as plain text and match nothing.";
-        }
+        bool hasPlaceholder = trimmed.Contains(RunRules.WorktreePlaceholder, StringComparison.Ordinal) || trimmed.Contains(RunRules.JobFolderPlaceholder, StringComparison.Ordinal);
 
-        bool isWritePathRule = tool.Equals("Write", StringComparison.OrdinalIgnoreCase) && trimmed.Contains('(');
-
-        return isWritePathRule ? "Claude did not match a Write rule with a path when measured. Use Edit(path)." : null;
+        return hasPlaceholder ? "Deny rules are the same for every job, so a placeholder would stay as plain text and match nothing." : null;
     }
 
     private static bool TryParse(string rule, out string tool, out string argument)

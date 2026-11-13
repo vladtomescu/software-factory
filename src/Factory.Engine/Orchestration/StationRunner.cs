@@ -273,7 +273,7 @@ public sealed class StationRunner
     private async Task<JobRecord> RunBuildAsync(JobRecord job, CancellationToken cancellationToken)
     {
         string role = ModelRouter.BuilderRole;
-        (job, RunResult result, string output) = await RunAgentAsync(job, role, JobStateMachine.BuilderModel(job), Path.Combine(_store.GetJobFolder(job.Id), BuildFileName), cancellationToken);
+        (job, RunResult result, string output) = await RunAgentAsync(job, role, JobStateMachine.BuilderModel(job, _config.StepUp), Path.Combine(_store.GetJobFolder(job.Id), BuildFileName), cancellationToken);
         if (result.Outcome != RunOutcome.Succeeded)
         {
             return await StopForRunProblemAsync(job, role, result, cancellationToken);

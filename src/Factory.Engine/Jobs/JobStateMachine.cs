@@ -78,14 +78,18 @@ public abstract record JobMove
 public sealed class IllegalJobMoveException(JobRecord job, JobMove move)
     : InvalidOperationException($"Job {job.Id} at {job.Station} (parked for: {job.ParkedFor?.ToString() ?? "nothing"}, rejected: {job.IsRejected}, kept local: {job.IsKeptLocal}) refuses {move.GetType().Name}.");
 
+/// <summary>The builder model a job steps up to after failed rounds: a job routed to <see cref="From"/> moves to <see cref="To"/>. In <c>client.json</c> it is <c>stepUp</c> with <c>from</c> and <c>to</c>.</summary>
+public sealed record BuilderStepUp(string From, string To)
+{
+    public static readonly BuilderStepUp Default = new("sonnet", "opus");
+}
+
 /// <summary>The only place that decides how a job moves. It holds no I/O: callers save the returned record.</summary>
 public sealed class JobStateMachine
 {
     public const int DefaultMaxRounds = 3;
 
-    private const string SonnetModel = "sonnet";
-    private const string OpusModel = "opus";
-    private const int FailedRoundsBeforeOpus = 2;
+    private const int FailedRoundsBeforeStepUp = 2;
 
     private readonly int _maxRounds;
 
@@ -139,14 +143,17 @@ public sealed class JobStateMachine
         return job with { DeniedCommands = [.. job.DeniedCommands.Union(commands)] };
     }
 
-    /// <summary>Returns the model for the job's current round: a job routed to sonnet steps up to opus after two failed builder rounds in this budget. Rounds the spec writer used do not count.</summary>
+    /// <summary>Returns the model for the job's current round: a job routed to the step-up's first model steps up to its second after two failed builder rounds in this budget. Rounds the spec writer used do not count.</summary>
+    /// <param name="job">The job.</param>
+    /// <param name="stepUp">The client's step-up. Null takes <see cref="BuilderStepUp.Default"/>.</param>
     /// <exception cref="InvalidOperationException">The job has no routed builder model yet, because its spec is not ready.</exception>
-    public static string BuilderModel(JobRecord job)
+    public static string BuilderModel(JobRecord job, BuilderStepUp? stepUp = null)
     {
         string routedModel = job.RoutedBuilderModel ?? throw new InvalidOperationException($"Job {job.Id} has no routed builder model yet.");
         int failedBuilderRounds = job.Round - 1 - job.SpecRounds;
+        BuilderStepUp rule = stepUp ?? BuilderStepUp.Default;
 
-        return routedModel == SonnetModel && failedBuilderRounds >= FailedRoundsBeforeOpus ? OpusModel : routedModel;
+        return routedModel == rule.From && failedBuilderRounds >= FailedRoundsBeforeStepUp ? rule.To : routedModel;
     }
 
     /// <summary>Tells whether the job holds a change that he can still merge or close in the code host. A pushed change stays open while the job builds again, parks or waits at You, so a merge or a close counts at each of those states.</summary>

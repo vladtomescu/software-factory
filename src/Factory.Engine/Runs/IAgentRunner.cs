@@ -1,18 +1,18 @@
 namespace Factory.Engine.Runs;
 
-/// <summary>What one agent run needs. The runner builds every Claude argument from it.</summary>
+/// <summary>What one agent run needs. Each runner builds its own arguments from it.</summary>
 public sealed record AgentRunRequest
 {
     /// <summary>The client's root folder. The run starts here, so the client's rules load.</summary>
     public required string ClientRoot { get; init; }
 
-    /// <summary>The job's worktree. The run gets access to it through <c>--add-dir</c>.</summary>
+    /// <summary>The job's worktree. The run gets access to it.</summary>
     public required string WorktreeFolder { get; init; }
 
     /// <summary>The job's folder. The role prompt file stays here during the run.</summary>
     public required string JobFolder { get; init; }
 
-    /// <summary>The role prompt kept in the common repo.</summary>
+    /// <summary>The role prompt kept in the common repo. Each <c>{tools:&lt;part&gt;}</c> in it takes that part of the runner's tool note, see <see cref="RolePrompt"/>.</summary>
     public required string CommonPrompt { get; init; }
 
     /// <summary>The client's text for the same role, appended after the common prompt. Null when the client adds none.</summary>
@@ -23,7 +23,7 @@ public sealed record AgentRunRequest
     /// <summary>Tool allow-rules of the role. The texts <c>{worktree}</c> and <c>{jobFolder}</c> in a rule become those paths with forward slashes. They do the same inside <see cref="McpConfigFile"/> and <see cref="SettingsFile"/>.</summary>
     public required IReadOnlyList<string> AllowList { get; init; }
 
-    /// <summary>The client's tool deny-rules. They reach Claude unchanged and win over any allow rule.</summary>
+    /// <summary>The client's tool deny-rules. They win over any allow rule.</summary>
     public IReadOnlyList<string> DenyRules { get; init; } = [];
 
     /// <summary>One extra line for this run, appended to the prompt. Null adds nothing.</summary>

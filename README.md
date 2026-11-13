@@ -21,7 +21,9 @@ dotnet run --project src/Factory.Engine -- --client <client folder>
 - The board listens on the `port` of `client.json`, on `127.0.0.1`.
 - `POST /api/stop` stops the engine.
 - `--no-panel-start` stops panel runs from starting by themselves.
-- The engine needs .NET 10, `pwsh` 7 and the `claude` CLI with a stored login.
+- `--claude <path>`, `--codex <path>` and `--opencode <path>` give the path of a runner's program. The defaults are `claude`, `codex` and `opencode`.
+- The engine needs .NET 10 and `pwsh` 7. It also needs the CLI of the client's runner with a stored login.
+- The default OpenCode path does not start, because the engine adds only `.exe` and the npm shim is a `.cmd` file. Pass `--opencode %APPDATA%\npm\node_modules\@opencode\cli\bin\opencode.exe`. Codex needs `--codex` only when its default fails.
 
 ## Add a client
 
@@ -61,6 +63,36 @@ Optional fields:
 - `panels`: board panels. Each has `name`, `title`, `collectScript`, `prompt` and `outputFile`. `outputFile` must hold `{date}`. Optional: `model` and `timeLimitMinutes`.
 - `jobActions`: job buttons with `name`, `label`, `startScript` and `stopScript`. An optional `projects` list of ticket project paths limits a button to those projects' jobs.
 - `denyRules`, `testingLevels`, `scriptTimeLimitMinutes`.
+- `runner`: the CLI that runs the agents: `claude` (the default), `codex` or `opencode`. Any other value stops the engine at load.
+- `stepUp`: `{ "from", "to" }`, the builder's two model names. After two failed rounds the builder moves from `from` to `to`. The default is `sonnet` to `opus`, so a Codex or OpenCode client names its own models.
+- `prices`: a model name to `{ "input", "cachedInput", "output" }`, in USD per million tokens. The engine uses it only for a reply that holds tokens and no cost. Codex gives no cost, so a Codex client needs it. OpenCode and Claude give a cost.
+
+## Runners
+
+The rule format of `allowLists` stays the same on every runner: `Read`, `Write(path)`, `Edit(path)`, `Bash(command prefix)` and `mcp__server__tool`. Each runner translates the rules into its own format. A rule, a role file or a setting that a runner cannot enforce stops the start. A run is never looser than its rules.
+
+### Tool notes
+
+The common role prompts hold markers like `{tools:shell}`. The file `agents\tools-<runner>.md` fills each marker for that runner. A prompt with no marker needs no note file. Each note has five parts, under `## <name>`, one line each:
+
+- `shell`: how the agent runs commands and where it may write.
+- `shell-call`: how each command must look, so it shows on its own in the job log.
+- `missing-file`: what proves that a file is missing.
+- `image`: how the agent opens an image path from feedback.
+- `edit`: how the agent changes files.
+
+### What each runner refuses
+
+- Claude: a `Write(path)` deny rule, at load and before each start. Claude never matches it, so use `Edit(path)`. The runner turns a `Write` allow rule into an `Edit` rule. It takes MCP and settings files.
+- Codex:
+  - `Read`, `Write` or `Edit` deny rules, any `Bash(...)` or `PowerShell(...)` deny rule and a deny rule on `mcp__codex_apps*`. The engine refuses them at load and before each start.
+  - A role MCP file and a settings file. The engine refuses them at run start.
+  - `Bash(...)` allow rules are not enforced. Codex has no command allow-list. A run is limited on writes only: its sandbox keeps writes inside the worktree and the job folder.
+  - The child runs with the stored Codex login. The engine removes the `CODEX*` and `OPENAI*` variables and every API key variable.
+- OpenCode:
+  - `PowerShell` rules, unknown tools, tools with an argument other than a path or `Bash`, `~` paths, a settings file and a model with no provider. The engine refuses them at run start, not at load. Deny rules are checked at run start too.
+  - `Bash(x)` allows exactly `x`. `Bash(x:*)` and `Bash(x*)` allow every command that starts with `x`.
+  - The run never gets `--auto`, so a call outside the rules is refused. The engine removes every API key variable, so it uses the stored OpenCode login or a free `opencode/*` model.
 
 ### Script contract
 
