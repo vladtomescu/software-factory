@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Factory.Engine.Jobs;
@@ -7,6 +8,7 @@ using Xunit;
 namespace Factory.Engine.Tests;
 
 /// <summary>His Refresh on a whole in-memory engine. The client's three read scripts log each call, so a test counts the reads. Each timer would wait minutes, so any read after the engine's first pass comes from the Refresh.</summary>
+[Trait("Category", "Slow")]
 public sealed class RefreshTests : IDisposable
 {
     private const string MergedJobId = "merged-1";
@@ -24,6 +26,7 @@ public sealed class RefreshTests : IDisposable
         WriteScript("scripts", "tickets.ps1", """
             param([string]$Url)
             [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+            Add-Content -LiteralPath (Join-Path $PSScriptRoot '..\pids-tickets.log') -Value $PID
             Add-Content -LiteralPath (Join-Path $PSScriptRoot '..\calls-tickets.log') -Value 'read'
             if (Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\slow.txt')) { Start-Sleep -Seconds 3 }
             if (Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\fail.txt')) { [Console]::Error.WriteLine('tickets read failed'); exit 1 }
@@ -32,12 +35,14 @@ public sealed class RefreshTests : IDisposable
         WriteScript("scripts", "change-state.ps1", """
             param([Parameter(Mandatory)][string]$JobFolder)
             [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+            Add-Content -LiteralPath (Join-Path $PSScriptRoot '..\pids-change.log') -Value $PID
             Add-Content -LiteralPath (Join-Path $PSScriptRoot '..\calls-change.log') -Value (Split-Path $JobFolder -Leaf)
             @{ state = 'open' } | ConvertTo-Json -Compress
             """);
         WriteScript("actions", "release-state.ps1", """
             param([Parameter(Mandatory)][string]$JobFolder)
             [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+            Add-Content -LiteralPath (Join-Path $PSScriptRoot '..\pids-release.log') -Value $PID
             Add-Content -LiteralPath (Join-Path $PSScriptRoot '..\calls-release.log') -Value (Split-Path $JobFolder -Leaf)
             if (Test-Path -LiteralPath (Join-Path $JobFolder 'release-fail.txt')) { [Console]::Error.WriteLine('release read failed'); exit 2 }
             @{ released = $false } | ConvertTo-Json -Compress
@@ -125,24 +130,35 @@ public sealed class RefreshTests : IDisposable
 
     private int CountCalls(string name)
     {
-        string path = Path.Combine(_factory.ClientFolder, $"calls-{name}.log");
+        return ReadLog($"calls-{name}.log").Length;
+    }
+
+    /// <summary>True once the process of every read of the script has ended.</summary>
+    private bool ReadsEnded(string name)
+    {
+        return ReadLog($"pids-{name}.log").All(id => !TestProcesses.IsAlive(int.Parse(id, CultureInfo.InvariantCulture)));
+    }
+
+    private string[] ReadLog(string fileName)
+    {
+        string path = Path.Combine(_factory.ClientFolder, fileName);
         if (!File.Exists(path))
         {
-            return 0;
+            return [];
         }
 
         using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         using StreamReader reader = new(stream);
 
-        return reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
+        return reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
     private async Task WaitForFirstPassAsync()
     {
         Assert.True(await WaitUntilAsync(() => CountCalls("tickets") >= 1 && CountCalls("change") >= 1 && CountCalls("release") >= 1), "The engine's first pass never read all three.");
 
-        // The first pass's own reads may still run, so the count settles before a test takes its baseline.
-        await Task.Delay(TimeSpan.FromSeconds(3));
+        // The first pass's own reads may still run, so they end before a test takes its baseline.
+        Assert.True(await WaitUntilAsync(() => ReadsEnded("tickets") && ReadsEnded("change") && ReadsEnded("release")), "The engine's first pass never ended its reads.");
         Assert.False((await GetStateAsync()).GetProperty("isRefreshing").GetBoolean());
     }
 

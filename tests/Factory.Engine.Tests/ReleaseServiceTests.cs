@@ -182,6 +182,7 @@ public sealed class ReleaseServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task WholeCheck_RealFixtureScript_ReleasesOnlyOnceTheScriptSaysSo()
     {
         string clientFolder = Path.Combine(_root, "client");

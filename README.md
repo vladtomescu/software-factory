@@ -140,9 +140,19 @@ Each job folder holds a `timeline.jsonl`, one JSON line per event:
 
 ## Run the tests
 
+Run the fast set while you work. It leaves out the tests with the trait `Category=Slow`: each starts a real process (git, pwsh, the engine, the Claude stub) or a web host.
+
+```powershell
+dotnet test SoftwareFactory.slnx --filter "Category!=Slow"
+```
+
+Run the full suite once before each commit:
+
 ```powershell
 dotnet test SoftwareFactory.slnx
 ```
+
+Implement agents of a structured workflow run the fast set. Verify agents run the full suite.
 
 While a board runs from this folder, a test run would collide with its build output. Test from your own copy instead:
 
@@ -153,4 +163,4 @@ Copy-Item SoftwareFactory.slnx, nuget.config, src, tests, clients, agents -Desti
 dotnet test "$work/SoftwareFactory.slnx" --artifacts-path "$work/artifacts"
 ```
 
-Delete your folder when the run ends. A client may keep its own script tests; see that client's folder.
+Add `--filter "Category!=Slow"` to that command for the fast set. Delete your folder when the run ends. A client may keep its own script tests; see that client's folder.

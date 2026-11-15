@@ -365,6 +365,7 @@ public sealed class PanelServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Dispose_CollectScriptRuns_KillsTheScriptAndItsChild()
     {
         string childPid = Path.Combine(_root, "child.pid");
@@ -381,6 +382,7 @@ public sealed class PanelServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Start_CollectScriptHangsPastThePanelLimit_KillsItAndKeepsTheFile()
     {
         WriteFile(Today, "good");

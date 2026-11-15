@@ -84,6 +84,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_StubReply_ReturnsClassifiedResult()
     {
         RunResult result = await CreateRunner().RunAsync(CreateRequest());
@@ -94,6 +95,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_StubPlaysTheRecordedLoginFailure_ReturnsLoginFailure()
     {
         Environment.SetEnvironmentVariable("STUB_REPLY_FILE", Path.Combine(AppContext.BaseDirectory, "Fixtures", "runs", "login-failure.json"));
@@ -106,6 +108,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_TaskNote_ReachesThePromptArgument()
     {
         AgentRunRequest request = CreateRequest() with { TaskNote = "Read the note first." };
@@ -117,6 +120,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_NoTaskNote_LeavesThePromptUnchanged()
     {
         await CreateRunner().RunAsync(CreateRequest());
@@ -125,6 +129,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_Always_ClosesStdin()
     {
         await CreateRunner().RunAsync(CreateRequest());
@@ -135,6 +140,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_ApiKeyAndClaudeVariablesSet_RemovesThemFromChild()
     {
         Environment.SetEnvironmentVariable("ANTHROPIC_API_KEY", "secret-value");
@@ -151,6 +157,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_Always_UsesTheProbeArgumentsInOrder()
     {
         await CreateRunner().RunAsync(CreateRequest());
@@ -208,6 +215,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_RunFiles_PassesResolvedCopiesAndDeletesThem()
     {
         string mcpSource = Path.Combine(_clientRoot, "verifier.mcp.json");
@@ -238,6 +246,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_Always_StartsInTheClientRoot()
     {
         await CreateRunner().RunAsync(CreateRequest());
@@ -247,6 +256,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_NoClientAddition_SendsTheCommonPromptAlone()
     {
         await CreateRunner().RunAsync(CreateRequest(clientAddition: null));
@@ -255,6 +265,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_ClientAddition_FollowsTheCommonPromptInTheFile()
     {
         await CreateRunner().RunAsync(CreateRequest());
@@ -263,6 +274,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_PromptOf40000Characters_TravelsThroughTheFileAndLeavesNoFile()
     {
         string longPrompt = new('x', 40_000);
@@ -326,6 +338,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Slow")]
     [MemberData(nameof(RefusedAllowRules.Accepted), MemberType = typeof(RefusedAllowRules))]
     public async Task RunAsync_AcceptedRule_StartsTheRun(string rule)
     {
@@ -335,6 +348,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_JobFolderPlaceholder_BecomesThePathWithForwardSlashes()
     {
         await CreateRunner().RunAsync(CreateRequest(["Write({jobFolder}/spec.md)"]));
@@ -343,6 +357,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_PathWriteRules_ReachClaudeAsEditRules()
     {
         await CreateRunner().RunAsync(CreateRequest(["Read", "Write({jobFolder}/round-*/verify.md)", "Write(knowledge/**)", "Bash(dotnet test:*)"]));
@@ -370,6 +385,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_ExactPowerShellRule_IsAccepted()
     {
         await CreateRunner().RunAsync(CreateRequest(["PowerShell(dotnet --version)"]));
@@ -378,6 +394,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_NoDenyRules_PassesNoDenyFlag()
     {
         await CreateRunner().RunAsync(CreateRequest());
@@ -386,6 +403,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_DenyRules_ReachClaudeUnchangedInOneArgumentAfterTheAllowRules()
     {
         await CreateRunner().RunAsync(CreateRequest(["Read"]) with { DenyRules = ["Read(//x/secrets/**)", " Bash(*secrets*) ", "Read(//x/secrets/**)"] });
@@ -406,6 +424,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_TimeLimitPassed_KillsChildAndReturnsFailed()
     {
         Environment.SetEnvironmentVariable("STUB_MODE", "hang");
@@ -424,6 +443,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_TimeLimitPassed_KillsGrandchildWhoseParentExited()
     {
         Environment.SetEnvironmentVariable("STUB_MODE", "hang-orphan");
@@ -439,6 +459,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_DescendantHoldsThePipeAfterExit_ReturnsTheReplyAndEndsTheDescendant()
     {
         Environment.SetEnvironmentVariable("STUB_MODE", "exit-holding-pipe");
@@ -453,6 +474,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_CallerCancels_KillsTheChildrenAndThrows()
     {
         Environment.SetEnvironmentVariable("STUB_MODE", "hang");
@@ -471,6 +493,7 @@ public sealed class ClaudeRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_EngineKilled_EndsTheRunAndItsChild()
     {
         ProcessStartInfo startInfo = new(TestProcesses.StubPath) { UseShellExecute = false };

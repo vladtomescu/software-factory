@@ -8,6 +8,7 @@ using Xunit;
 namespace Factory.Engine.Tests;
 
 /// <summary>Runs the text-file client's real scripts on a scratch copy of the client.</summary>
+[Trait("Category", "Slow")]
 public sealed class TextFileClientTests : IDisposable
 {
     private const string ConflictFile = "README.txt";

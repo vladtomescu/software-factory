@@ -535,6 +535,7 @@ public sealed class JobActionServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Host_Merge_StopsTheActionBeforeTheMergeScript()
     {
         (FactoryHost host, ClientConfig config, _, string jobFolder) = NewHost(TimeSpan.FromHours(1), job => job with { Station = Station.Deliver, ChangeUrl = "https://host.test/change/1", ChangeNextStep = "Merge it" });
@@ -630,6 +631,7 @@ public sealed class JobActionServiceTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Slow")]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Host_JobLeavesYou_StopsTheActionBeforeTheJobsNextWork(bool approve)
@@ -673,6 +675,7 @@ public sealed class JobActionServiceTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Slow")]
     [InlineData(ParkReason.UsageLimit)]
     [InlineData(ParkReason.Environment)]
     public async Task Host_PausedJobWithRunningAction_RetriesOnlyAfterTheActionStops(ParkReason reason)
@@ -708,6 +711,7 @@ public sealed class JobActionServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Host_AnswerWhileActionRuns_StopsTheActionBeforeTheNextRun()
     {
         (FactoryHost host, ClientConfig config, StopRecordingRunner runner, string jobFolder) = NewHost(TimeSpan.FromHours(1), job => job with { Station = Station.Build, ParkedFor = ParkReason.Question, Reason = "Which name?" });
@@ -739,6 +743,7 @@ public sealed class JobActionServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Host_StartPassesTheTimeLimit_RunsTheRealStopScriptAndClearsTheMarker()
     {
         (FactoryHost host, ClientConfig config, _, string jobFolder) = NewHost(TimeSpan.FromHours(1), job => job with { Station = Station.You }, scriptTimeLimitMinutes: 0.05);
@@ -754,6 +759,7 @@ public sealed class JobActionServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Host_GracefulStop_RunsTheStopForEveryJobWithARunningAction()
     {
         StringWriter log = new();
@@ -780,6 +786,7 @@ public sealed class JobActionServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Host_GracefulStop_AFailedStopKeepsItsMarkerAndIsLoggedAndOtherJobsStillStop()
     {
         StringWriter log = new();
@@ -808,6 +815,7 @@ public sealed class JobActionServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Host_GracefulStop_AStuckStopEndsWithinTheBoundAndKeepsItsMarker()
     {
         StringWriter log = new();
@@ -830,6 +838,7 @@ public sealed class JobActionServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Host_GracefulStop_NoRunningAction_RunsNoStopScript()
     {
         (FactoryHost host, _, _, string jobFolder) = NewHost(TimeSpan.FromHours(1), job => job with { Station = Station.You });
@@ -843,6 +852,7 @@ public sealed class JobActionServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Host_GracefulStop_AStartStillRunning_EndsTheStartThenRunsTheStop()
     {
         (FactoryHost host, ClientConfig config, _, string jobFolder) = NewHost(TimeSpan.FromHours(1), job => job with { Station = Station.You });
@@ -864,6 +874,7 @@ public sealed class JobActionServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public void Host_NoGracefulStop_TheMarkerStaysForTheNextEngine()
     {
         (FactoryHost host, ClientConfig config, StopRecordingRunner runner, string jobFolder) = NewHost(TimeSpan.FromHours(1), job => job with { Station = Station.You });
@@ -877,6 +888,7 @@ public sealed class JobActionServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Host_WorkRunsOnAParkedJob_RefusesTheAction()
     {
         (FactoryHost host, ClientConfig config, StopRecordingRunner runner, _) = NewHost(TimeSpan.FromHours(1), job => job with { Station = Station.Build });

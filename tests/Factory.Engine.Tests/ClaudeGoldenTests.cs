@@ -9,6 +9,7 @@ namespace Factory.Engine.Tests;
 /// <summary>Proves that the Claude arguments and the whole system prompt of every role stay as they were before the runner seam became neutral. The fixtures were recorded from that build.</summary>
 /// <remarks>Line endings are compared as LF, because git may check a prompt file out with CRLF. Temporary paths and random file names are replaced with fixed markers.</remarks>
 [Collection("Environment variables")]
+[Trait("Category", "Slow")]
 public sealed partial class ClaudeGoldenTests : IDisposable
 {
     private static readonly string GoldenFolder = Path.Combine(AppContext.BaseDirectory, "Fixtures", "claude-golden");

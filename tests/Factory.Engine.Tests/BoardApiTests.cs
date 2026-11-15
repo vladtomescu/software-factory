@@ -103,6 +103,7 @@ public sealed class BoardWebFactory : WebApplicationFactory<Program>
     }
 }
 
+[Trait("Category", "Slow")]
 public sealed class ProgramPanelStartTests
 {
     [Fact]
@@ -160,6 +161,7 @@ public sealed class EngineArgumentsTests
     }
 }
 
+[Trait("Category", "Slow")]
 public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
 {
     private const string DeliveryText = """{"commitMessage":"fix: change it","changeTitle":"Change it","changeDescription":"It changes it."}""";
@@ -1142,6 +1144,7 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
 
 /// <summary>Starts a real run through the program's loop. The stub reads the process's variables, so these tests share a collection with the other tests that change them.</summary>
 [Collection("Environment variables")]
+[Trait("Category", "Slow")]
 public sealed class BoardLoopTests
 {
     private const string CaptureVariable = "STUB_CAPTURE";

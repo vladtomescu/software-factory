@@ -15,6 +15,7 @@ using Xunit;
 namespace Factory.Engine.Tests;
 
 /// <summary>Runs whole jobs through the host on a scratch copy of the text-file client: real scripts, a real scratch repo and a fake runner. The tests that start the engine program give it the stub in place of the claude executable.</summary>
+[Trait("Category", "Slow")]
 public sealed class WholeJobTests : IDisposable
 {
     private const string SpecWriter = "spec-writer";

@@ -10,6 +10,7 @@ using Xunit;
 
 namespace Factory.Engine.Tests;
 
+[Trait("Category", "Slow")]
 public sealed class DeliveryServiceTests : IDisposable
 {
     private const string JobId = "job-1";

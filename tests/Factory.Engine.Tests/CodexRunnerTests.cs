@@ -184,6 +184,7 @@ public sealed class CodexRunnerTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_StubPlaysARecordedReply_ReadsItAndCleansTheChild()
     {
         Environment.SetEnvironmentVariable("OPENAI_API_KEY", "secret-value");

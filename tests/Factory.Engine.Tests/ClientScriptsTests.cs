@@ -370,6 +370,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task MergeAsync_ConfiguredScript_RunsItForTheJob()
     {
         ScriptResult result = await LoadScripts().MergeAsync(_jobFolder);
@@ -427,6 +428,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Slow")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ReleaseStateAsync_ConfiguredScript_PrintsTheReleaseOfTheJob(bool released)
@@ -461,6 +463,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task Load_PanelScriptElsewhereInRootFolder_RunsIt()
     {
         string shared = Path.Combine(_root, "shared");
@@ -775,6 +778,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Slow")]
     [InlineData(0, ScriptOutcome.Success)]
     [InlineData(1, ScriptOutcome.Failure)]
     [InlineData(2, ScriptOutcome.EnvironmentFailure)]
@@ -792,6 +796,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Slow")]
     [InlineData("prepare")]
     [InlineData("change-state")]
     [InlineData("cleanup")]
@@ -813,6 +818,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Slow")]
     [InlineData(DeliverStep.Sync, "Sync")]
     [InlineData(DeliverStep.Publish, "Publish")]
     [InlineData(DeliverStep.Take, "Take")]
@@ -825,6 +831,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task TicketsAsync_NoUrl_ReturnsTheTicketArray()
     {
         ScriptResult result = await LoadScripts().TicketsAsync(null);
@@ -837,6 +844,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task TicketsAsync_Url_ReturnsThatTicket()
     {
         ScriptResult result = await LoadScripts().TicketsAsync("https://tracker.test/7");
@@ -845,6 +853,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task TicketsAsync_RefusedUrl_MapsToFailureWithStderr()
     {
         ScriptResult result = await LoadScripts().TicketsAsync("refused");
@@ -855,6 +864,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task CollectPanelAsync_RunsTheConfiguredScript()
     {
         ClientConfig config = ClientConfig.Load(_clientFolder);
@@ -866,6 +876,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Slow")]
     [InlineData(true, "start")]
     [InlineData(false, "stop")]
     public async Task RunJobActionAsync_StartOrStop_RunsTheMatchingScript(bool start, string expected)
@@ -879,6 +890,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task ChecksAsync_StdoutNotJson_KeepsTextAndReportsParseError()
     {
         File.WriteAllText(
@@ -894,6 +906,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task ChecksAsync_AccentedTextThroughARealScript_ArrivesIntact()
     {
         WriteChecksScript("@{ text = 'café' } | ConvertTo-Json -Compress");
@@ -905,6 +918,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task ChecksAsync_ScriptBreaksTheEncodingContract_JsonErrorNamesTheProblem()
     {
         // The byte 0xE9 is "é" in a single-byte code page and invalid in UTF-8.
@@ -929,6 +943,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task ChecksAsync_Cancelled_KillsTheScriptAndGrandchildWhoseParentExited()
     {
         string scriptPid = Path.Combine(_jobFolder, "script.pid");
@@ -953,6 +968,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task CollectPanelAsync_ScriptHangsPastThePanelLimit_KillsItAndItsChildWhileTheScriptLimitIsFarOff()
     {
         string childPid = Path.Combine(_jobFolder, "child.pid");
@@ -1008,6 +1024,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task ChecksAsync_ScriptPassesItsTimeLimit_KillsItAndItsChildAndReportsAnEnvironmentFailure()
     {
         string childPid = Path.Combine(_jobFolder, "child.pid");
@@ -1024,6 +1041,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Slow")]
     [InlineData(0, ScriptOutcome.Success)]
     [InlineData(1, ScriptOutcome.Failure)]
     [InlineData(2, ScriptOutcome.EnvironmentFailure)]
@@ -1058,6 +1076,7 @@ public sealed class ClientScriptsTests : IDisposable
 
     /// <summary>The child of a packaged pwsh leaves the job object, so this and the next test need an unpackaged pwsh on the machine's path.</summary>
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task ChecksAsync_PwshByName_RunsAnUnpackagedCopy()
     {
         WriteChecksScript("@{ path = [Environment]::ProcessPath } | ConvertTo-Json -Compress");
@@ -1068,6 +1087,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task ChecksAsync_Cancelled_KillsTheChildOfANestedPwsh()
     {
         string childPid = Path.Combine(_jobFolder, "child.pid");
@@ -1086,6 +1106,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task ChecksAsync_DescendantHoldsThePipeAfterExit_ReturnsAndEndsTheDescendant()
     {
         string childPid = Path.Combine(_jobFolder, "child.pid");
@@ -1102,6 +1123,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunJobActionAsync_StartLeavesAServerBehind_ReturnsAndTheServerKeepsRunning()
     {
         ClientConfig config = ClientConfig.Load(_clientFolder);
@@ -1119,6 +1141,7 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunJobActionAsync_Cancelled_KillsGrandchildWhoseParentExited()
     {
         ClientConfig config = ClientConfig.Load(_clientFolder);

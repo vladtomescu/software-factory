@@ -9,6 +9,7 @@ using Xunit;
 namespace Factory.Engine.Tests;
 
 /// <summary>Reads diffs from a real scratch repo, on a job branch that left <c>main</c>.</summary>
+[Trait("Category", "Slow")]
 public sealed class DiffReaderTests : IDisposable, IClassFixture<BoardWebFactory>
 {
     private const string Target = "main";

@@ -3,6 +3,7 @@ using Xunit;
 
 namespace Factory.Engine.Tests;
 
+[Trait("Category", "Slow")]
 public class StateEndpointTests : IClassFixture<BoardWebFactory>
 {
     private readonly BoardWebFactory _factory;
