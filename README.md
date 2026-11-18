@@ -164,3 +164,7 @@ dotnet test "$work/SoftwareFactory.slnx" --artifacts-path "$work/artifacts"
 ```
 
 Add `--filter "Category!=Slow"` to that command for the fast set. Delete your folder when the run ends. A client may keep its own script tests; see that client's folder.
+
+## License
+
+The MIT license covers this project. See [LICENSE](LICENSE).
