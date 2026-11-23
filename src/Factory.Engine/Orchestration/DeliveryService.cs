@@ -254,6 +254,26 @@ public sealed class DeliveryService
         return Move(jobId, new JobMove.KeepLocal());
     }
 
+    /// <summary>Takes his allowance for the protected paths the job's diff changes now, at You or on the local shelf. The gate then lets these exact paths pass for this job.</summary>
+    /// <exception cref="IllegalJobMoveException">The job does not wait at You.</exception>
+    /// <exception cref="InvalidOperationException">The job has no worktree yet.</exception>
+    /// <exception cref="JobActionRefusedException">The engine could not read the diff, or the diff changes no protected path that waits for his allowance.</exception>
+    public async Task<JobRecord> AllowProtectedPathsAsync(string jobId, CancellationToken cancellationToken = default)
+    {
+        ChangedPathsResult protectedChanges = await _station.ReadProtectedChangesAsync(LoadJob(jobId), cancellationToken);
+        if (protectedChanges.Error is not null)
+        {
+            throw new JobActionRefusedException($"The engine could not read the job's diff: {protectedChanges.Error}");
+        }
+
+        if (protectedChanges.Paths.Count == 0)
+        {
+            throw new JobActionRefusedException("The job's diff changes no protected path that waits for your allowance.");
+        }
+
+        return Move(jobId, new JobMove.AllowProtectedPaths(protectedChanges.Paths));
+    }
+
     /// <summary>A starting job action would outlive a move that should stop it, so Post, Keep local and Reject wait until it has started.</summary>
     private void RefuseWhileTestingStarts(string jobId, string decision)
     {

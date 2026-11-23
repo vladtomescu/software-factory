@@ -483,6 +483,33 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
+    public async Task AllowProtected_WrongStateNoWorktreeOrUnknownJob_AreRefused()
+    {
+        AddJob("allow-1", Station.Build, job => job with { WorktreeFolder = Path.GetTempPath(), TargetBranch = "main" });
+        AddJob("allow-2", Station.You);
+
+        HttpResponseMessage atBuild = await _client.PostAsync("/api/jobs/allow-1/allow-protected", null);
+        HttpResponseMessage noWorktree = await _client.PostAsync("/api/jobs/allow-2/allow-protected", null);
+
+        Assert.Equal(HttpStatusCode.Conflict, atBuild.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, noWorktree.StatusCode);
+        Assert.Contains("worktree", (await ReadJsonAsync(noWorktree)).GetProperty("error").GetString());
+        Assert.Empty(_factory.Host.Store.Load("allow-2")!.AllowedProtectedPaths);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.PostAsync("/api/jobs/nope/allow-protected", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task GetJob_JobWithAllowedPathsAndNoWorktree_ShowsTheAllowanceAndNoProtectedChanges()
+    {
+        AddJob("allow-3", Station.You, job => job with { AllowedProtectedPaths = ["Directory.Packages.props"] });
+
+        JsonElement detail = await GetJsonAsync("/api/jobs/allow-3");
+
+        Assert.Empty(detail.GetProperty("protectedChanges").EnumerateArray());
+        Assert.Equal("Directory.Packages.props", detail.GetProperty("job").GetProperty("allowedProtectedPaths")[0].GetString());
+    }
+
+    [Fact]
     public async Task GetState_HeldAndParkedJobs_CountOnlyWhatNeedsTheReader()
     {
         AddJob("wait-1", Station.You);

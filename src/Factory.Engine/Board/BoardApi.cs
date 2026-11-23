@@ -30,6 +30,7 @@ public sealed record JobCard(
     string? Problem,
     string? Fault,
     IReadOnlyList<string> DeniedCommands,
+    IReadOnlyList<string> AllowedProtectedPaths,
     int RunCount,
     bool IsWrappingUp,
     bool IsReleased,
@@ -50,7 +51,8 @@ public sealed record PendingTicket(string Id, string Url, string Title);
 /// <summary>One file the board may show for a job. The page reads the text again when <see cref="Size"/> or <see cref="WrittenAt"/> changes.</summary>
 public sealed record JobFile(string Name, long Size, DateTime WrittenAt);
 
-public sealed record JobDetail(JobCard Job, IReadOnlyList<JobFile> Files, IReadOnlyList<JobActionView> Actions);
+/// <summary>A job as its own page shows it. <see cref="ProtectedChanges"/> lists the protected paths its diff changes that he did not allow yet. The engine reads them only for a job at You, so the list stays empty elsewhere.</summary>
+public sealed record JobDetail(JobCard Job, IReadOnlyList<JobFile> Files, IReadOnlyList<JobActionView> Actions, IReadOnlyList<string> ProtectedChanges);
 
 /// <summary>The board's whole state. <see cref="UnreadableJobs"/> names each job whose file the engine could not read, so the board shows it as a problem and still shows the other jobs. <see cref="CanMerge"/> is true when the client has a merge script, so the board offers Merge. <see cref="IsQueuePaused"/> is true while he paused the queue. <see cref="PausedRetryMinutes"/> is how often the engine tries a paused job again. <see cref="CostTodayUsd"/> sums the estimated cost of every job run that ended today, released jobs included. <see cref="IsRefreshing"/> is true while his Refresh runs its reads.</summary>
 public sealed record BoardState(
@@ -132,7 +134,7 @@ public static class BoardApi
         });
 
         api.MapGet("/state", GetState);
-        api.MapGet("/jobs/{id}", GetJob);
+        api.MapGet("/jobs/{id}", GetJobAsync);
         api.MapGet("/jobs/{id}/files/{**name}", GetFile);
         api.MapGet("/jobs/{id}/diff", GetDiffAsync);
         api.MapGet("/panels/{name}", GetPanel);
@@ -146,6 +148,8 @@ public static class BoardApi
             : Act(factory, id, job => factory.Stations.Answer(job.Id, body.Text)));
         api.MapPost("/jobs/{id}/run-next", (string id, FactoryHost factory) => Act(factory, id, job => factory.Queue.RunNext(job.Id)));
         api.MapPost("/jobs/{id}/keep-local", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.KeepLocal(job.Id)));
+        api.MapPost("/jobs/{id}/allow-protected", (string id, FactoryHost factory, IHostApplicationLifetime lifetime) =>
+            ActAsync(factory, id, job => factory.Delivery.AllowProtectedPathsAsync(job.Id, lifetime.ApplicationStopping)));
         api.MapPost("/jobs/{id}/back-to-review", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.BackToReview(job.Id)));
         api.MapPost("/jobs/{id}/try-again", (string id, FactoryHost factory) => Act(factory, id, job => factory.TryAgainNow(job.Id)));
         api.MapPost("/jobs/{id}/resync", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.Resync(job.Id)));
@@ -214,11 +218,30 @@ public static class BoardApi
         return Results.Ok(new { isPaused });
     }
 
-    private static IResult GetJob(string id, FactoryHost factory)
+    private static async Task<IResult> GetJobAsync(string id, FactoryHost factory, IHostApplicationLifetime lifetime)
     {
         JobRecord? job = Find(factory, id);
+        if (job is null)
+        {
+            return NoSuchJob(id);
+        }
 
-        return job is null ? NoSuchJob(id) : Results.Ok(new JobDetail(Card(factory, job), ListFiles(factory.Store.GetJobFolder(job.Id)), factory.Actions.ForJob(job)));
+        IReadOnlyList<string> protectedChanges = await ReadProtectedChangesAtYouAsync(factory, job, lifetime.ApplicationStopping);
+
+        return Results.Ok(new JobDetail(Card(factory, job), ListFiles(factory.Store.GetJobFolder(job.Id)), factory.Actions.ForJob(job), protectedChanges));
+    }
+
+    /// <summary>Only a job at You waits for his allowance. A diff git cannot read gives an empty list here, because the gate reports that failure itself.</summary>
+    private static async Task<IReadOnlyList<string>> ReadProtectedChangesAtYouAsync(FactoryHost factory, JobRecord job, CancellationToken cancellationToken)
+    {
+        if (job is not { Station: Station.You, ParkedFor: null, IsRejected: false, WorktreeFolder: not null, TargetBranch: not null } || !Directory.Exists(job.WorktreeFolder))
+        {
+            return [];
+        }
+
+        ChangedPathsResult changes = await factory.Stations.ReadProtectedChangesAsync(job, cancellationToken);
+
+        return changes.Error is null ? changes.Paths : [];
     }
 
     private static IResult GetFile(string id, string name, FactoryHost factory)
@@ -455,6 +478,7 @@ public static class BoardApi
             factory.Delivery.JobProblems.GetValueOrDefault(job.Id) ?? factory.Actions.Problems.GetValueOrDefault(job.Id) ?? factory.Releases.Problems.GetValueOrDefault(job.Id),
             factory.JobFaults.TryGetValue(job.Id, out JobFault? fault) ? fault.Message : null,
             job.DeniedCommands,
+            job.AllowedProtectedPaths,
             facts.RunCount,
             job.Station == Station.Merged && !File.Exists(Path.Combine(folder, DeliveryService.CleanupFileName)),
             job.IsReleased,

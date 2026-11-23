@@ -49,6 +49,9 @@ public sealed record JobRecord
     /// <summary>Each command the job's runs were denied, once. <c>runs.jsonl</c> holds them per run.</summary>
     public IReadOnlyList<string> DeniedCommands { get; init; } = [];
 
+    /// <summary>The protected paths he allowed this job to change, as the diff named them at his click. The gate lets these exact paths pass. Feedback and Retry clear them.</summary>
+    public IReadOnlyList<string> AllowedProtectedPaths { get; init; } = [];
+
     /// <summary>True while he keeps the finished job local, on the "Finished, not posted" shelf. It keeps its station at You, its worktree, branch and proofs, and nothing reaches the code host until Post.</summary>
     public bool IsKeptLocal { get; init; }
 

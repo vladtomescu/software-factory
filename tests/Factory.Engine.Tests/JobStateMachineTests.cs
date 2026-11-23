@@ -75,6 +75,7 @@ public class JobStateMachineTests
         ["Feedback"] = new JobMove.Feedback(),
         ["Reject"] = new JobMove.Reject(),
         ["KeepLocal"] = new JobMove.KeepLocal(),
+        ["AllowProtectedPaths"] = new JobMove.AllowProtectedPaths(["Directory.Packages.props"]),
         ["BackToReview"] = new JobMove.BackToReview(),
         ["Retry"] = new JobMove.Retry(),
         ["Resync"] = new JobMove.Resync(),
@@ -129,11 +130,14 @@ public class JobStateMachineTests
         [("You", "Feedback")] = (Station.Build, null, false),
         [("You", "Reject")] = (Station.You, null, true),
         [("You", "KeepLocal")] = (Station.You, null, false),
+        [("You", "AllowProtectedPaths")] = (Station.You, null, false),
 
+        [("YouKeptLocal", "AllowProtectedPaths")] = (Station.You, null, false),
         [("YouKeptLocal", "BackToReview")] = (Station.You, null, false),
         [("YouKeptLocal", "Post")] = (Station.Deliver, null, false),
         [("YouKeptLocal", "Reject")] = (Station.You, null, true),
 
+        [("YouOpenChangeKeptLocal", "AllowProtectedPaths")] = (Station.You, null, false),
         [("YouOpenChangeKeptLocal", "BackToReview")] = (Station.You, null, false),
         [("YouOpenChangeKeptLocal", "Post")] = (Station.Deliver, null, false),
         [("YouOpenChangeKeptLocal", "ChangeMerged")] = (Station.Merged, null, false),
@@ -203,6 +207,7 @@ public class JobStateMachineTests
         [("YouOpenChange", "ChangeMerged")] = (Station.Merged, null, false),
         [("YouOpenChange", "ChangeClosed")] = (Station.You, null, false),
         [("YouOpenChange", "KeepLocal")] = (Station.You, null, false),
+        [("YouOpenChange", "AllowProtectedPaths")] = (Station.You, null, false),
 
         [("Merged", "Released")] = (Station.Merged, null, false),
         [("MergedOpenChange", "Released")] = (Station.Merged, null, false),
@@ -325,6 +330,36 @@ public class JobStateMachineTests
 
         Assert.Equal(atYou with { IsKeptLocal = true }, kept);
         Assert.Equal(atYou, back);
+    }
+
+    [Fact]
+    public void Apply_AllowProtectedPathsAtYou_AddsThePathsOnceAndClearsTheReason()
+    {
+        JobRecord atYou = States["You"] with { Reason = "protected", AllowedProtectedPaths = ["Directory.Packages.props"] };
+
+        JobRecord moved = _machine.Apply(atYou, new JobMove.AllowProtectedPaths(["directory.packages.props", "keys/a.key"]));
+
+        Assert.Equal(["Directory.Packages.props", "keys/a.key"], moved.AllowedProtectedPaths);
+        Assert.Null(moved.Reason);
+        Assert.Equal(Station.You, moved.Station);
+    }
+
+    [Fact]
+    public void Apply_AllowNoProtectedPaths_IsRefused()
+    {
+        Assert.Throws<IllegalJobMoveException>(() => _machine.Apply(States["You"], new JobMove.AllowProtectedPaths([])));
+    }
+
+    [Theory]
+    [InlineData("You", "Feedback")]
+    [InlineData("Rejected", "Retry")]
+    public void Apply_NewBuildBudget_ClearsTheAllowedProtectedPaths(string state, string move)
+    {
+        JobRecord allowed = States[state] with { AllowedProtectedPaths = ["Directory.Packages.props"] };
+
+        JobRecord moved = _machine.Apply(allowed, Moves[move]);
+
+        Assert.Empty(moved.AllowedProtectedPaths);
     }
 
     [Theory]

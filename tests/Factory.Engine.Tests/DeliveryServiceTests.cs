@@ -340,7 +340,7 @@ public sealed class DeliveryServiceTests : IDisposable
 
         Assert.Equal(Station.Deliver, job.Station);
         Assert.True(job.IsDeliveryPending);
-        Assert.Equal(job, Saved with { DeniedCommands = job.DeniedCommands, OpenBlockers = job.OpenBlockers });
+        Assert.Equal(job, Saved with { DeniedCommands = job.DeniedCommands, AllowedProtectedPaths = job.AllowedProtectedPaths, OpenBlockers = job.OpenBlockers });
         Assert.Empty(_events);
     }
 
@@ -472,6 +472,31 @@ public sealed class DeliveryServiceTests : IDisposable
         Assert.Equal([SyncEvent], _events);
         Assert.Equal(Station.Build, job.Station);
         Assert.Contains(ProtectedFile, job.Reason);
+    }
+
+    [Fact]
+    public async Task DeliverAsync_ProtectedPathAllowedAtYou_PassesTheGateAndPublishes()
+    {
+        AtYou(round: JobStateMachine.DefaultMaxRounds);
+        File.AppendAllText(Path.Combine(_worktree, ProtectedFile), "changed\n");
+
+        JobRecord allowed = await _service.AllowProtectedPathsAsync(JobId).WaitAsync(Bound);
+        _service.Post(JobId);
+        JobRecord job = await Deliver();
+
+        Assert.Equal([ProtectedFile], allowed.AllowedProtectedPaths);
+        Assert.Equal([SyncEvent, GateEvent, PublishEvent], _events);
+        Assert.Equal(ChangeUrl, job.ChangeUrl);
+    }
+
+    [Fact]
+    public async Task AllowProtectedPathsAsync_NoProtectedChange_IsRefusedAndAllowsNothing()
+    {
+        AtYou();
+
+        await Assert.ThrowsAsync<JobActionRefusedException>(() => _service.AllowProtectedPathsAsync(JobId).WaitAsync(Bound));
+
+        Assert.Empty(_store.Load(JobId)!.AllowedProtectedPaths);
     }
 
     [Fact]

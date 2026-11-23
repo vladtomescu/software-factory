@@ -673,10 +673,35 @@
     return block;
   }
 
-  function postButton(job, delivery, isStarting) {
+  /** Post stays off while the diff changes a protected path he has not allowed, because the gate would fail it. */
+  function postButton(job, delivery, isStarting, hasProtectedChanges) {
     const postNode = button('Post', `${job.id}:post`, 'button primary-decision', node => act(node, () => post(jobPath(job.id, '/post'))));
-    postNode.disabled = !delivery || isStarting;
+    postNode.disabled = !delivery || isStarting || hasProtectedChanges;
     return postNode;
+  }
+
+  /** The protected paths the diff changes and that wait for his allowance, and the ones he allowed. The gate lets an allowed path pass for this job only. */
+  function protectedBlock(detail) {
+    const job = detail.job;
+    const waiting = detail.protectedChanges;
+    const allowed = job.allowedProtectedPaths;
+    if (waiting.length === 0 && allowed.length === 0) return null;
+    const block = element('section', 'panel-part');
+    if (waiting.length > 0) {
+      block.append(element('p', '', 'The branch changes protected paths. The gate fails it until you allow them for this job.'));
+      waiting.forEach(path => block.append(element('code', 'command', path)));
+      const allow = button('Allow these paths', `${job.id}:allow-protected`, 'button quiet-decision', node => {
+        if (window.confirm(`Allow this job to change ${waiting.join(', ')}? The gate then lets these paths pass for this job.`)) {
+          act(node, () => post(jobPath(job.id, '/allow-protected')));
+        }
+      });
+      block.append(allow);
+    }
+    if (allowed.length > 0) {
+      block.append(element('p', '', 'You allowed this job to change these protected paths. Feedback and Retry clear the allowance.'));
+      allowed.forEach(path => block.append(element('code', 'command', path)));
+    }
+    return block;
   }
 
   function rejectButton(job, isStarting) {
@@ -696,21 +721,21 @@
   }
 
   /** Post, Keep local and Reject stay in reach while the panel scrolls. */
-  function decideBlock(job, delivery, isStarting) {
+  function decideBlock(job, delivery, isStarting, hasProtectedChanges) {
     const keepLocal = button('Keep local', `${job.id}:keep-local`, 'button quiet-decision', node => act(node, () => post(jobPath(job.id, '/keep-local'))));
     keepLocal.disabled = isStarting;
     const row = element('div', 'decide-row');
-    row.append(postButton(job, delivery, isStarting), keepLocal, rejectButton(job, isStarting));
+    row.append(postButton(job, delivery, isStarting, hasProtectedChanges), keepLocal, rejectButton(job, isStarting));
     const block = element('div', 'decide');
     block.append(row, element('p', '', `${postText(delivery)} Keep local moves the finished job to "Finished, not posted" on this machine. Reject removes the worktree and ends the job. Nothing goes out.`));
     return block;
   }
 
   /** A job kept local keeps its worktree, branch and proofs, and nothing reached the code host. Post sends it in one click; Back to review returns it to your decision. */
-  function keptLocalBlock(job, delivery, isStarting) {
+  function keptLocalBlock(job, delivery, isStarting, hasProtectedChanges) {
     const back = button('Back to review', `${job.id}:back-to-review`, 'button quiet-decision', node => act(node, () => post(jobPath(job.id, '/back-to-review'))));
     const row = element('div', 'decide-row');
-    row.append(postButton(job, delivery, isStarting), back, rejectButton(job, isStarting));
+    row.append(postButton(job, delivery, isStarting, hasProtectedChanges), back, rejectButton(job, isStarting));
     const block = element('div', 'decide');
     block.append(row, element('p', '', `The job is finished and kept on this machine. ${postText(delivery)} The sync and the gate run again first. Back to review brings back Feedback.`));
     return block;
@@ -723,8 +748,11 @@
     nodes.push(...detail.actions.map(action => jobActionBlock(job.id, action)));
     const isStarting = isTestingStarting(detail.actions);
     if (isStarting) nodes.push(startingNote());
-    if (job.isKeptLocal) return [...nodes, keptLocalBlock(job, delivery, isStarting)];
-    nodes.push(feedbackPart(job, { isStarting }), decideBlock(job, delivery, isStarting));
+    const protectedNode = protectedBlock(detail);
+    if (protectedNode) nodes.push(protectedNode);
+    const hasProtectedChanges = detail.protectedChanges.length > 0;
+    if (job.isKeptLocal) return [...nodes, keptLocalBlock(job, delivery, isStarting, hasProtectedChanges)];
+    nodes.push(feedbackPart(job, { isStarting }), decideBlock(job, delivery, isStarting, hasProtectedChanges));
     return nodes;
   }
 

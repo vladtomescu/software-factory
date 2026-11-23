@@ -46,7 +46,7 @@ Required fields. The engine refuses to start and names a missing field.
 - `timeLimits`: minutes per role.
 - `models`: a model name per role, or `{ "low", "medium", "high" }` per job risk.
 - `allowLists`: the tool rules per role. `{jobFolder}` and `{worktree}` expand per job.
-- `protectedPaths`: patterns a builder may not change.
+- `protectedPaths`: patterns a builder may not change. On a job at You, "Allow these paths" lets that job's exact changed paths pass the gate. `job.json` keeps them in `AllowedProtectedPaths`, and Feedback and Retry clear them.
 - `repoTargets`: the target branch for repos that differ from the default.
 - `displayNames.ticket` and `displayNames.change`: the words the board shows.
 
@@ -108,7 +108,7 @@ Required scripts:
 |---|---|
 | `tickets.ps1` | List open tickets, or read the one at `-Url`. |
 | `prepare.ps1` | Create the worktree and branch. Print `{worktree, branch, target}`. |
-| `checks.ps1` | Run the gate. Print `{result, output, protectedChanged}`. |
+| `checks.ps1` | Run the gate. Print `{result, output, protectedChanged}`. A path in the job's `AllowedProtectedPaths` does not count as a protected change. |
 | `deliver.ps1 -Step Sync` | Make or amend the one commit, then bring in the target branch. Exit 1 with the conflict list on a conflict. |
 | `deliver.ps1 -Step Publish` | Push, then open or update the change. |
 | `change-state.ps1` | Print `{state, targetMoved}`: open, merged or closed. |

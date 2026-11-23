@@ -194,7 +194,24 @@ public sealed class StationRunner
         return RunAgentAsync(job, role, _router.ModelFor(role, job.Risk), outputFile, cancellationToken);
     }
 
-    /// <summary>Runs the gate on the job's current code and writes the round's <c>gate.md</c>. The protected paths come from the job's diff, so a failure there skips the client's checks.</summary>
+    /// <summary>Returns the protected paths the job's diff changes and that he did not allow for this job, or why git could not tell.</summary>
+    /// <exception cref="InvalidOperationException">The job has no worktree or target branch yet.</exception>
+    public async Task<ChangedPathsResult> ReadProtectedChangesAsync(JobRecord job, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        if (job.WorktreeFolder is null || job.TargetBranch is null)
+        {
+            throw new InvalidOperationException($"Job {job.Id} has no worktree or target branch yet.");
+        }
+
+        ChangedPathsResult changed = await ChangedPaths.ReadAsync(job.WorktreeFolder, job.TargetBranch, cancellationToken);
+
+        return changed.Error is not null
+            ? changed
+            : new ChangedPathsResult(ChangedPaths.ProtectedNotAllowed(changed.Paths, _config.ProtectedPaths, job.AllowedProtectedPaths), null);
+    }
+
+    /// <summary>Runs the gate on the job's current code and writes the round's <c>gate.md</c>. The protected paths come from the job's diff, so a failure there skips the client's checks. The paths he allowed for this job pass.</summary>
     public async Task<GateResult> RunGateAsync(JobRecord job, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(job);
@@ -203,16 +220,15 @@ public sealed class StationRunner
             return WriteGate(job, GateOutcome.EnvironmentFailure, "The job has no worktree or target branch yet.", string.Empty);
         }
 
-        ChangedPathsResult changed = await ChangedPaths.ReadAsync(job.WorktreeFolder, job.TargetBranch, cancellationToken);
-        if (changed.Error is not null)
+        ChangedPathsResult protectedChanges = await ReadProtectedChangesAsync(job, cancellationToken);
+        if (protectedChanges.Error is not null)
         {
-            return WriteGate(job, GateOutcome.EnvironmentFailure, $"The engine could not read the job's diff: {changed.Error}", string.Empty);
+            return WriteGate(job, GateOutcome.EnvironmentFailure, $"The engine could not read the job's diff: {protectedChanges.Error}", string.Empty);
         }
 
-        List<string> protectedChanges = changed.Paths.Where(path => ChangedPaths.IsProtected(path, _config.ProtectedPaths)).ToList();
-        if (protectedChanges.Count > 0)
+        if (protectedChanges.Paths.Count > 0)
         {
-            return WriteGate(job, GateOutcome.Failed, $"The branch changes protected paths: {string.Join(", ", protectedChanges)}.", string.Empty);
+            return WriteGate(job, GateOutcome.Failed, $"The branch changes protected paths: {string.Join(", ", protectedChanges.Paths)}.", string.Empty);
         }
 
         ScriptResult checks = await _checks(_store.GetJobFolder(job.Id), cancellationToken);
@@ -735,6 +751,14 @@ public static class ChangedPaths
                 ? normalized.Equals(name, StringComparison.OrdinalIgnoreCase)
                 : segments.Any(segment => FileSystemName.MatchesSimpleExpression(name, segment, ignoreCase: true));
         });
+    }
+
+    /// <summary>Returns the changed paths that are protected and that he did not allow for this job. An allowed path counts only as that exact path. Case does not count.</summary>
+    public static List<string> ProtectedNotAllowed(IEnumerable<string> changedPaths, IEnumerable<string> protectedPaths, IEnumerable<string> allowedPaths)
+    {
+        HashSet<string> allowed = new(allowedPaths.Select(path => path.Replace('\\', '/')), StringComparer.OrdinalIgnoreCase);
+
+        return changedPaths.Where(path => IsProtected(path, protectedPaths) && !allowed.Contains(path.Replace('\\', '/'))).ToList();
     }
 
     /// <summary>Runs git in the worktree. An exit code above <paramref name="highestGoodExitCode"/> gives an error text.</summary>

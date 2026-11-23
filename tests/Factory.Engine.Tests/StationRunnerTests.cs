@@ -271,7 +271,7 @@ public sealed class StationRunnerTests : IDisposable
         Assert.Equal([JobFolder], _prepareCalls);
         Assert.Equal([JobFolder], _checksCalls);
         Assert.StartsWith("# Gate: passed", File.ReadAllText(RoundFile(1, StationRunner.GateFileName)));
-        Assert.Equal(job, Saved with { DeniedCommands = job.DeniedCommands, OpenBlockers = job.OpenBlockers });
+        Assert.Equal(job, Saved with { DeniedCommands = job.DeniedCommands, AllowedProtectedPaths = job.AllowedProtectedPaths, OpenBlockers = job.OpenBlockers });
     }
 
     [Fact]
@@ -421,6 +421,32 @@ public sealed class StationRunnerTests : IDisposable
 
         Assert.Equal(GateOutcome.Failed, gate.Outcome);
         Assert.Contains(ProtectedFile, gate.Reason);
+        Assert.Empty(_checksCalls);
+    }
+
+    [Fact]
+    public async Task RunGateAsync_AllowedProtectedPath_PassesToTheChecks()
+    {
+        File.WriteAllText(Path.Combine(_worktree, ProtectedFile), "changed pins\n");
+
+        GateResult gate = await NewStation().RunGateAsync(JobInProgress() with { AllowedProtectedPaths = [ProtectedFile.ToUpperInvariant()] });
+
+        Assert.Equal(GateOutcome.Passed, gate.Outcome);
+        Assert.Single(_checksCalls);
+    }
+
+    [Fact]
+    public async Task RunGateAsync_OneProtectedPathAllowedAndOneNot_FailsOnTheOther()
+    {
+        File.WriteAllText(Path.Combine(_worktree, ProtectedFile), "changed pins\n");
+        Directory.CreateDirectory(Path.Combine(_worktree, "locked"));
+        File.WriteAllText(Path.Combine(_worktree, "locked", "new.txt"), "new\n");
+
+        GateResult gate = await NewStation().RunGateAsync(JobInProgress() with { AllowedProtectedPaths = [ProtectedFile] });
+
+        Assert.Equal(GateOutcome.Failed, gate.Outcome);
+        Assert.Contains("locked/new.txt", gate.Reason);
+        Assert.DoesNotContain(ProtectedFile, gate.Reason);
         Assert.Empty(_checksCalls);
     }
 

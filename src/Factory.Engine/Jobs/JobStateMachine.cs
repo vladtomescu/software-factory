@@ -33,6 +33,9 @@ public abstract record JobMove
     /// <summary>He keeps the finished job at You on his machine. It moves to the local shelf, and nothing reaches the code host. Post, Back to review and Reject stay open there.</summary>
     public sealed record KeepLocal : JobMove;
 
+    /// <summary>He allows the job at You, or on the local shelf, to change these protected paths. The gate then lets them pass.</summary>
+    public sealed record AllowProtectedPaths(IReadOnlyList<string> Paths) : JobMove;
+
     /// <summary>He takes a job from the local shelf back to You, with nothing else changed.</summary>
     public sealed record BackToReview : JobMove;
 
@@ -113,9 +116,10 @@ public sealed class JobStateMachine
             JobMove.FailRound failed when IsActiveAt(job, Station.Spec) => FailSpec(job, failed.Reason),
             JobMove.FailRound failed when IsActive(job) && job.Station is Station.Build or Station.Verify or Station.Review or Station.Deliver => FailRound(job, failed.Reason),
             JobMove.Post when IsActiveAt(job, Station.You) || IsKeptLocalAtYou(job) => Enter(job, Station.Deliver) with { IsDeliveryPending = true, IsKeptLocal = false },
-            JobMove.Feedback when IsActiveAt(job, Station.You) || IsDelivered(job) => Enter(job, Station.Build) with { Round = 1, SpecRounds = 0 },
+            JobMove.Feedback when IsActiveAt(job, Station.You) || IsDelivered(job) => Enter(job, Station.Build) with { Round = 1, SpecRounds = 0, AllowedProtectedPaths = [] },
             JobMove.Reject when (IsActiveAt(job, Station.You) || IsKeptLocalAtYou(job)) && job.ChangeUrl is null => job with { IsRejected = true, IsKeptLocal = false, Reason = null },
             JobMove.KeepLocal when IsActiveAt(job, Station.You) => job with { IsKeptLocal = true },
+            JobMove.AllowProtectedPaths allowed when (IsActiveAt(job, Station.You) || IsKeptLocalAtYou(job)) && allowed.Paths.Count > 0 => job with { AllowedProtectedPaths = [.. job.AllowedProtectedPaths.Union(allowed.Paths, StringComparer.OrdinalIgnoreCase)], Reason = null },
             JobMove.BackToReview when job.IsKeptLocal => job with { IsKeptLocal = false },
             JobMove.Retry when job.IsRejected => Restart(job),
             JobMove.Resync when IsDelivered(job) && job.ChangeUrl is not null => job with { IsDeliveryPending = true, Reason = null },
@@ -191,7 +195,7 @@ public sealed class JobStateMachine
 
     private static JobRecord Restart(JobRecord job)
     {
-        return job with { Station = Station.Queue, IsRejected = false, WorktreeFolder = null, TargetBranch = null, DeniedCommands = [], Round = 0, SpecRounds = 0, RoutedBuilderModel = null, Risk = null, ChangeUrl = null, ChangeNextStep = null, Reason = null };
+        return job with { Station = Station.Queue, IsRejected = false, WorktreeFolder = null, TargetBranch = null, DeniedCommands = [], AllowedProtectedPaths = [], Round = 0, SpecRounds = 0, RoutedBuilderModel = null, Risk = null, ChangeUrl = null, ChangeNextStep = null, Reason = null };
     }
 
     private static bool IsActive(JobRecord job)
