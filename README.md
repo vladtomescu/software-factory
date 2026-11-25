@@ -108,7 +108,7 @@ Required scripts:
 |---|---|
 | `tickets.ps1` | List open tickets, or read the one at `-Url`. |
 | `prepare.ps1` | Create the worktree and branch. Print `{worktree, branch, target}`. |
-| `checks.ps1` | Run the gate. Print `{result, output, protectedChanged}`. A path in the job's `AllowedProtectedPaths` does not count as a protected change. |
+| `checks.ps1` | Run the gate. Print `{result, output, protectedChanged}`. A path in the job's `AllowedProtectedPaths` does not count as a protected change. A project rule that a tool can check belongs here or in the project's analyzers, so the gate enforces it. The findings writer proposes such checks, and a person adds them. |
 | `deliver.ps1 -Step Sync` | Make or amend the one commit, then bring in the target branch. Exit 1 with the conflict list on a conflict. |
 | `deliver.ps1 -Step Publish` | Push, then open or update the change. |
 | `change-state.ps1` | Print `{state, targetMoved}`: open, merged or closed. |

@@ -49,6 +49,17 @@ Leave out anything the merged code does not support.
 State each cause only with its proof. Otherwise call it a hypothesis.
 When the job taught nothing lasting, change no knowledge file. That is a normal result.
 
+## Propose checks
+
+A correction that a tool can catch must not come back as prose.
+
+- Look at each correction in `feedback.md` and each finding in a `VERDICT: CHANGES` review.
+- When a tool could catch it next time, propose one check: the rule, the mechanism and the repo.
+- A mechanism is the client's checks script, an analyzer or lint rule, or an architecture test.
+- A correction that needs judgment gets no check.
+- You propose only. You never edit a check, a script or code.
+- When the client text names a follow-ups file, add each proposed check there too.
+
 ## Write the knowledge files
 
 - Search first, and update an existing entry instead of adding a second one.
@@ -66,12 +77,16 @@ The client's cleanup step reads this list.
 ## Summary
 - 1 to 5 short bullets: what you recorded, or that the job taught nothing lasting
 
+## Proposed checks
+- <rule> — <mechanism> — <repo>
+
 ## Changed files
 - <absolute path of each knowledge file you changed, one per line>
 
 READY
 ```
 
+Write "None." under Proposed checks when you propose no check.
 Write "None." under Changed files when you changed no file.
 
 ## Result
