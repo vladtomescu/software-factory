@@ -136,6 +136,7 @@ Each job folder holds a `timeline.jsonl`, one JSON line per event:
 - `AnswerHours`: each stay parked for a question or a command, capped at `-QuestionCapMinutes` (default 30).
 - `TotalHours` is their sum. Waiting time in the queue, at You, at Deliver or in other parks never counts.
 - `IssueEstimate` comes from the last line of `estimates.jsonl` for the ticket. `SpecSize` and `SpecEstimate` come from the `SIZE:` and `HOURS:` lines of `spec.md`, which the spec writer writes when the client's spec-writer prompt asks for them.
+- `Feedbacks` and `Retries` count the job's `feedback-<n>` and `retry-<n>` folders, one per Feedback and per Retry. `Rejected` is true for a rejected job. Together with `Rounds` they show how much rework a job needed.
 - `-AsObject` returns the rows as objects. A job without `timeline.jsonl` still shows its agent hours and estimates.
 
 ## Run the tests

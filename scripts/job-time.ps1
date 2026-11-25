@@ -86,6 +86,11 @@ function Read-SpecEstimate([string]$JobFolder) {
     }
 }
 
+# Each Feedback and each Retry moves the earlier rounds into a numbered folder, so the folders count his corrections. "feedback-images" is no such folder.
+function Get-NumberedFolderCount([string]$JobFolder, [string]$Prefix) {
+    @(Get-ChildItem -LiteralPath $JobFolder -Directory | Where-Object Name -Match "^$Prefix\d+$").Count
+}
+
 $issueEstimates = @{}
 foreach ($estimate in Read-JsonLines $EstimatesFile) { $issueEstimates[$estimate.ticket] = [double]$estimate.hours }
 
@@ -111,6 +116,9 @@ $rows = foreach ($folder in Get-ChildItem -LiteralPath $JobsFolder -Directory | 
         AnswerHours   = [Math]::Round($answerHours, 2)
         TotalHours    = [Math]::Round($agentHours + $testing.Hours + $answerHours, 2)
         Rounds        = [int](@($job.Round) + @($runs | ForEach-Object round) + @($timeline | Where-Object kind -EQ 'state' | ForEach-Object round) | Measure-Object -Maximum).Maximum
+        Feedbacks     = Get-NumberedFolderCount $folder.FullName 'feedback-'
+        Retries       = Get-NumberedFolderCount $folder.FullName 'retry-'
+        Rejected      = [bool]$job.PSObject.Properties['IsRejected']?.Value
     }
 }
 
