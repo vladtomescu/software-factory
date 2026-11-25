@@ -62,7 +62,8 @@ Optional fields:
 - `settingsFiles`: a role to a Claude settings file, with the same path rules.
 - `panels`: board panels. Each has `name`, `title`, `collectScript`, `prompt` and `outputFile`. `outputFile` must hold `{date}`. Optional: `model` and `timeLimitMinutes`.
 - `jobActions`: job buttons with `name`, `label`, `startScript` and `stopScript`. An optional `projects` list of ticket project paths limits a button to those projects' jobs.
-- `denyRules`, `testingLevels`, `scriptTimeLimitMinutes`.
+- `denyRules`, `scriptTimeLimitMinutes`.
+- `projectNames`: a display name per project path. A project missing from it shows the last segment of its path.
 - `runner`: the CLI that runs the agents: `claude` (the default), `codex` or `opencode`. Any other value stops the engine at load.
 - `stepUp`: `{ "from", "to" }`, the builder's two model names. After two failed rounds the builder moves from `from` to `to`. The default is `sonnet` to `opus`, so a Codex or OpenCode client names its own models.
 - `prices`: a model name to `{ "input", "cachedInput", "output" }`, in USD per million tokens. The engine uses it only for a reply that holds tokens and no cost. Codex gives no cost, so a Codex client needs it. OpenCode and Claude give a cost.
@@ -111,8 +112,9 @@ Required scripts:
 | `checks.ps1` | Run the gate. Print `{result, output, protectedChanged}`. A path in the job's `AllowedProtectedPaths` does not count as a protected change. A project rule that a tool can check belongs here or in the project's analyzers, so the gate enforces it. The findings writer proposes such checks, and a person adds them. |
 | `deliver.ps1 -Step Sync` | Make or amend the one commit, then bring in the target branch. Exit 1 with the conflict list on a conflict. |
 | `deliver.ps1 -Step Publish` | Push, then open or update the change. |
+| `deliver.ps1 -Step Take` | Runs on "Take branch head": fetch the commits that came into the job branch from outside the factory. Exit 1 when the worktree has changes, on a conflict or when no such commit exists. The text-file client has no Take step. |
 | `change-state.ps1` | Print `{state, targetMoved}`: open, merged or closed. |
-| `cleanup.ps1` | Remove the worktree and write back accepted knowledge. |
+| `cleanup.ps1` | Remove the worktree. A client that keeps its knowledge files in git also commits the ones that `findings.md` lists. |
 
 Optional scripts: the merge script, the release script, the panel collect scripts and the job action scripts named in `client.json`. The merge script prints `{change, output}`. The release script prints `{released: true|false}`.
 
@@ -122,7 +124,7 @@ Optional scripts: the merge script, the release script, the panel collect script
 
 Each job folder holds a `timeline.jsonl`, one JSON line per event:
 
-- `state`: a save that moved the job. It holds `station`, `round`, `parkedFor`, `onHold`, `rejected`, `deliveryPending`, `mergeSent` and `released`. A save that changes none of them writes no line.
+- `state`: a save that moved the job. It holds `station`, `round`, `parkedFor`, `keptLocal`, `rejected`, `deliveryPending`, `mergeSent` and `released`. A save that changes none of them writes no line. A line from an older engine holds `onHold` in place of `keptLocal`.
 - `action-started` and `action-stopped`: a job action's click and the removal of its marker. The `action` field holds the action's name.
 
 `scripts/job-time.ps1` shows one row per job: its active hours next to the issue's estimate and the spec's estimate.
@@ -153,7 +155,7 @@ Run the full suite once before each commit:
 dotnet test SoftwareFactory.slnx
 ```
 
-Implement agents of a structured workflow run the fast set. Verify agents run the full suite.
+Implement agents and task verify agents of a structured workflow run only the tests of the classes they changed. The wave verify agent runs the full suite once.
 
 While a board runs from this folder, a test run would collide with its build output. Test from your own copy instead:
 
