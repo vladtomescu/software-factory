@@ -587,7 +587,7 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     }
 
     [Fact]
-    public async Task Feedback_ImageWithoutText_ReturnsToBuildAndStaysOutOfTheFileList()
+    public async Task Feedback_ImageWithoutText_ReturnsToBuildAndServesTheImage()
     {
         string folder = AddJob("feedback-image-1", Station.You);
 
@@ -598,9 +598,12 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
         Assert.Equal(PngFile, File.ReadAllBytes(stored));
         Assert.Contains($"- {Path.GetFullPath(stored)}\n", File.ReadAllText(Path.Combine(folder, "feedback.md")));
 
+        string listed = $"{DeliveryService.FeedbackImagesFolderName}/{Path.GetFileName(stored)}";
         JsonElement detail = await GetJsonAsync("/api/jobs/feedback-image-1");
-        Assert.DoesNotContain(detail.GetProperty("files").EnumerateArray(), file => file.GetProperty("name").GetString()!.Contains("image", StringComparison.Ordinal));
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/jobs/feedback-image-1/files/{DeliveryService.FeedbackImagesFolderName}/{Path.GetFileName(stored)}")).StatusCode);
+        Assert.Contains(detail.GetProperty("files").EnumerateArray(), file => file.GetProperty("name").GetString() == listed);
+        HttpResponseMessage image = await _client.GetAsync($"/api/jobs/feedback-image-1/files/{listed}");
+        Assert.Equal("image/png", image.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(PngFile, await image.Content.ReadAsByteArrayAsync());
     }
 
     [Fact]

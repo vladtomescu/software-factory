@@ -1099,6 +1099,7 @@ public sealed class StationRunnerTests : IDisposable
         Assert.All(builderCalls, call =>
         {
             Assert.Contains(feedbackFile, call.Request.TaskNote);
+            Assert.Contains("## Answers", call.Request.TaskNote);
             Assert.DoesNotContain("secret feedback text", call.Request.TaskNote);
         });
         Assert.All(_runner.Calls.Where(call => call.Role != Builder), call => Assert.Null(call.Request.TaskNote));

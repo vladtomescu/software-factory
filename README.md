@@ -10,6 +10,7 @@ A local engine that turns tickets into reviewed code changes with headless Claud
 - A job may loop for up to the configured number of rounds. After that it comes to a person.
 - A person approves on the board. One approval allows one commit, one push and one change.
 - The board shows state, diffs, questions and panels. A person merges only through the Merge button or by hand.
+- The builder answers each feedback under `## Answers` in `build.md`. The board shows each feedback with its answer at the top of the job page.
 - The engine holds no tracker code and no code host code. Client scripts do all of that.
 
 ## Run it

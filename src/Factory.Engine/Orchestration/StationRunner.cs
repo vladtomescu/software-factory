@@ -547,7 +547,7 @@ public sealed class StationRunner
         string feedbackFile = Path.Combine(_store.GetJobFolder(job.Id), DeliveryService.FeedbackFileName);
 
         return role == ModelRouter.BuilderRole && File.Exists(feedbackFile)
-            ? $"A person's feedback waits in {feedbackFile}. Read it first, and answer each point in this round's Log entry."
+            ? $"A person's feedback waits in {feedbackFile}. Read it first, and answer each feedback under ## Answers in build.md."
             : null;
     }
 

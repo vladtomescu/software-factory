@@ -9,6 +9,11 @@
   const COPY_CONFIRM_MILLISECONDS = 2000;
   const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
   const SUMMARY_FILE = 'summary.md';
+  const FEEDBACK_FILE = 'feedback.md';
+  const BUILD_FILE = 'build.md';
+  const FEEDBACK_IMAGES_FOLDER = 'feedback-images';
+  const FEEDBACK_HEADING = /^## Feedback at (.+)$/;
+  const ANSWER_HEADING = /^### Feedback at (.+)$/;
   const ROUND_FILE = /^round-(\d+)\/(.+)$/;
   const REVIEW_FILE = /^review-(.+)\.md$/;
   const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
@@ -897,6 +902,68 @@
     return part(job.id, capitalize(names().ticket), null, () => [text ? formatted() : note(`The job has no ${names().ticket} text yet.`)], { open: true });
   }
 
+  /** One entry per "## Feedback at" heading of the feedback file, in file order. The engine lists the images last, below an "Images:" line. */
+  function parseFeedback(text) {
+    if (!text) return [];
+    const entries = [];
+    for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
+      const heading = FEEDBACK_HEADING.exec(line);
+      if (heading) entries.push({ at: heading[1].trim(), lines: [] });
+      else entries.at(-1)?.lines.push(line);
+    }
+    return entries.map(({ at, lines }) => {
+      while (lines.length > 0 && !lines.at(-1).trim()) lines.pop();
+      let start = lines.length;
+      while (start > 0 && lines[start - 1].startsWith('- ')) start--;
+      const hasImages = start > 0 && start < lines.length && lines[start - 1] === 'Images:';
+      return {
+        at,
+        text: (hasImages ? lines.slice(0, start - 1) : lines).join('\n').trim(),
+        images: hasImages ? lines.slice(start).map(line => line.slice(2).trim()) : [],
+      };
+    });
+  }
+
+  /** The builder's answers under "## Answers" in the build file, by the timestamp of the feedback each one answers. */
+  function parseAnswers(text) {
+    const answers = new Map();
+    let lines = null;
+    for (const line of (sectionOf(text, 'Answers') ?? '').split('\n')) {
+      const heading = ANSWER_HEADING.exec(line);
+      if (heading) answers.set(heading[1].trim(), lines = []);
+      else lines?.push(line);
+    }
+    return new Map([...answers].map(([at, answer]) => [at, answer.join('\n').trim()]));
+  }
+
+  /** The feedback file names each image by its full path. The board lists it below the feedback images folder. */
+  function feedbackImage(jobId, files, path) {
+    const name = `${FEEDBACK_IMAGES_FOLDER}/${path.split(/[\\/]/).at(-1)}`;
+    if (!files.some(file => file.name === name)) return note(`The image ${path} is no longer in the job folder.`);
+    const image = element('img', 'job-file-image');
+    image.src = filePath(jobId, name);
+    image.alt = 'An image you sent with the feedback';
+    image.loading = 'lazy';
+    return image;
+  }
+
+  /** His feedback, the newest first, each with the builder's answer. A job with no feedback gets no such part. */
+  function answersSection(jobId, files, texts) {
+    const feedback = parseFeedback(texts.get(FEEDBACK_FILE));
+    if (feedback.length === 0) return [];
+    const answers = parseAnswers(texts.get(BUILD_FILE));
+    const unanswered = feedback.filter(entry => !answers.get(entry.at)).length;
+    const status = unanswered === 0 ? null : hint(unanswered === feedback.length ? 'No answer yet' : `${unanswered} without an answer`);
+    return [part(jobId, 'Answers to your feedback', status, () => feedback.toReversed().flatMap(entry => {
+      const nodes = [element('p', 'sub', `Your feedback at ${entry.at}`)];
+      if (entry.text) nodes.push(proseBlock(entry.text));
+      nodes.push(...entry.images.map(path => feedbackImage(jobId, files, path)));
+      const answer = answers.get(entry.at);
+      nodes.push(element('p', 'sub', 'Answer'), answer ? proseBlock(answer) : note('No answer yet.'));
+      return nodes;
+    }), { open: true })];
+  }
+
   function summarySection(jobId, texts) {
     const text = texts.get(SUMMARY_FILE);
     const summary = sectionOf(text, 'Summary');
@@ -1200,6 +1267,7 @@
     diffHolder.append(diffSection(job.id, diff));
     const reading = element('div', 'reading');
     reading.append(
+      ...answersSection(job.id, detail.files, texts),
       ticketSection(job, texts),
       summarySection(job.id, texts),
       criteriaSection(job.id, verifyText, summaryText, criteria),

@@ -102,6 +102,7 @@ A person runs the command and returns the result in `questions.md`. The engine t
 ## Write build.md
 
 Rewrite the file at the end of every round. Keep the Log from earlier rounds, and add an entry for this one.
+Keep every entry under `## Answers` as well.
 
 ```markdown
 # Build: <spec title>
@@ -122,7 +123,12 @@ The commands you ran, and whether each one passed.
 ## Log
 ### Round <n>
 What you did. After the first round, list each gate failure, gap or finding, and what you did about it.
-After a person's feedback, answer each point: what you changed, or why you changed nothing.
+
+## Answers
+### Feedback at <timestamp>
+Only after a person's feedback. Write one entry for each `## Feedback at <timestamp>` heading in `feedback.md`, with the same timestamp, copied exactly.
+Answer each point: what you changed, or why you changed nothing. Answer a question in full.
+Write the entry in the first round after that feedback. A later round may add to it.
 
 ## Blocked
 Only with BLOCKED: what blocks you, exactly.

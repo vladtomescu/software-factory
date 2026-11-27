@@ -528,7 +528,7 @@ public static class BoardApi
         }
     }
 
-    /// <summary>The files of the job folder the board may show: its top-level files, and the files inside the round, feedback and retry folders. Other folders, such as a worktree, stay out, and so do feedback images, which the page would read as text, <c>job.json</c>, temp files, the agents' system prompts and the job action markers.</summary>
+    /// <summary>The files of the job folder the board may show: its top-level files, and the files inside the round, feedback, feedback image and retry folders. Other folders, such as a worktree, stay out, and so do <c>job.json</c>, temp files, the agents' system prompts and the job action markers.</summary>
     private static List<JobFile> ListFiles(string jobFolder)
     {
         List<JobFile> files = [];
@@ -562,7 +562,7 @@ public static class BoardApi
         foreach (string subfolder in Directory.EnumerateDirectories(folder).Order(StringComparer.Ordinal))
         {
             string folderName = Path.GetFileName(subfolder);
-            if (folderName != DeliveryService.FeedbackImagesFolderName && EvidenceFolderPrefixes.Any(prefix => folderName.StartsWith(prefix, StringComparison.Ordinal)))
+            if (EvidenceFolderPrefixes.Any(prefix => folderName.StartsWith(prefix, StringComparison.Ordinal)))
             {
                 CollectFiles(subfolder, $"{relative}{folderName}/", depth + 1, files);
             }
