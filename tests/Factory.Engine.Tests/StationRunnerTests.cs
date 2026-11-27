@@ -1127,7 +1127,7 @@ public sealed class StationRunnerTests : IDisposable
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
-    public async Task RunAsync_SummaryWriterGivesNoUsableFiles_FailsTheRound(bool failedRun, bool badDelivery)
+    public async Task RunAsync_SummaryWriterGivesNoUsableFiles_RunsItAgainAndKeepsTheRound(bool failedRun, bool badDelivery)
     {
         if (failedRun)
         {
@@ -1148,7 +1148,38 @@ public sealed class StationRunnerTests : IDisposable
         JobRecord job = await Drive(NewStation());
 
         Assert.Equal(Station.You, job.Station);
-        Assert.Equal(2, job.Round);
+        Assert.Equal(1, job.Round);
+        Assert.Null(job.Reason);
+        Assert.Equal([SpecWriter, Builder, Verifier, CodeReviewer, SummaryWriter, SummaryWriter], _runner.Roles);
+    }
+
+    /// <summary>An earlier delivery left a complete file. A run that leaves it as it was, or writes it without a field, fails, and the reason tells the two apart.</summary>
+    [Theory]
+    [InlineData(false, "did not write delivery.json again")]
+    [InlineData(true, "delivery.json that lacks one of")]
+    public async Task RunAsync_SummaryWriterFailsTwice_GoesToYouWithTheReasonAndKeepsTheRound(bool writesDelivery, string expected)
+    {
+        File.WriteAllText(Path.Combine(JobFolder, StationRunner.DeliveryFileName), """{"commitMessage":"fix: x","changeTitle":"Fix x","changeDescription":"It fixes x."}""");
+        for (int run = 0; run < 2; run++)
+        {
+            _runner.Next(SummaryWriter, (runner, request) =>
+            {
+                runner.Write(request, StationRunner.SummaryFileName, "# Summary\n\nREADY\n");
+                if (writesDelivery)
+                {
+                    runner.Write(request, StationRunner.DeliveryFileName, """{"commitMessage":"fix: x"}""");
+                }
+
+                return Task.FromResult(FakeRunner.Ok());
+            });
+        }
+
+        JobRecord job = await Drive(NewStation());
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal(1, job.Round);
+        Assert.Contains("The review passed", job.Reason);
+        Assert.Contains(expected, job.Reason);
         Assert.Equal(2, _runner.Roles.Count(role => role == SummaryWriter));
     }
 

@@ -372,15 +372,19 @@ public sealed class StationRunner
             return await FailRoundAsync(job, $"No verdict on the first line of {string.Join(", ", silent)}.", cancellationToken);
         }
 
+        // The builder cannot fix a summary problem, so it gets one more run and never costs a round.
         SummaryRun summary = await RunSummaryWriterAsync(job, cancellationToken);
+        if (summary.Problem is not null)
+        {
+            summary = await RunSummaryWriterAsync(summary.Job, cancellationToken);
+        }
+
         if (summary.Result.PausesJob)
         {
             return Pause(summary.Job, summary.Result);
         }
 
-        return summary.Problem is null
-            ? Move(summary.Job, new JobMove.ReviewPassed())
-            : MoveFailedRound(summary.Job, summary.Problem);
+        return Move(summary.Job, new JobMove.ReviewPassed(summary.Problem is null ? null : $"The review passed, but the {SummaryWriterRole} failed twice. {summary.Problem}"));
     }
 
     private bool HasSecuritySurface(JobRecord job)
@@ -412,9 +416,13 @@ public sealed class StationRunner
         {
             problem = $"The {SummaryWriterRole} wrote no result word in {SummaryFileName}.";
         }
-        else if (File.GetLastWriteTimeUtc(deliveryFile) == deliveryBefore || !HasDeliveryFields(deliveryFile))
+        else if (File.GetLastWriteTimeUtc(deliveryFile) == deliveryBefore)
         {
-            problem = $"The {SummaryWriterRole} wrote no {DeliveryFileName} with {string.Join(", ", DeliveryFields)}.";
+            problem = $"The {SummaryWriterRole} did not write {DeliveryFileName} again in this run.";
+        }
+        else if (!HasDeliveryFields(deliveryFile))
+        {
+            problem = $"The {SummaryWriterRole} wrote a {DeliveryFileName} that lacks one of {string.Join(", ", DeliveryFields)}.";
         }
 
         return new SummaryRun(updated, result, problem);

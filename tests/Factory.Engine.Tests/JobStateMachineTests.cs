@@ -589,6 +589,16 @@ public class JobStateMachineTests
     }
 
     [Fact]
+    public void Apply_ReviewPassedWithASummaryProblem_GoesToYouWithTheReasonAndKeepsTheRound()
+    {
+        JobRecord atReview = BuiltJob with { Station = Station.Review, Round = 2 };
+
+        JobRecord job = _machine.Apply(atReview, new JobMove.ReviewPassed("no delivery text"));
+
+        Assert.Equal((Station.You, 2, "no delivery text"), (job.Station, job.Round, job.Reason));
+    }
+
+    [Fact]
     public void Apply_FeedbackAtLimit_GivesAFreshBudget()
     {
         JobRecord spent = BuiltJob with { Station = Station.You, Round = JobStateMachine.DefaultMaxRounds, Reason = "gate failed" };

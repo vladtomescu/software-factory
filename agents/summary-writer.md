@@ -73,6 +73,7 @@ A reviewer with no file did not run, so leave it out.
 
 ## Write delivery.json
 
+Write `delivery.json` again on every run, even when its text stays the same.
 The file holds one JSON object with exactly these three string fields:
 
 ```json

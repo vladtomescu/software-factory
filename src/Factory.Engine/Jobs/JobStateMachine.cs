@@ -17,7 +17,8 @@ public abstract record JobMove
 
     public sealed record VerifyPassed : JobMove;
 
-    public sealed record ReviewPassed : JobMove;
+    /// <summary>The review passed and the job goes to You. <see cref="Reason"/> names a problem with the summary, which costs no round, because the builder cannot fix it.</summary>
+    public sealed record ReviewPassed(string? Reason = null) : JobMove;
 
     /// <summary>The current round failed: the spec writer's run, the build, the gate, the verifier, a reviewer, or the gate or sync during delivery.</summary>
     public sealed record FailRound(string Reason) : JobMove;
@@ -112,7 +113,7 @@ public sealed class JobStateMachine
             JobMove.SpecReady ready when IsActiveAt(job, Station.Spec) => Enter(job, Station.Build) with { Round = Math.Min(job.Round + 1, _maxRounds), SpecRounds = job.Round, RoutedBuilderModel = ready.BuilderModel, Risk = ready.Risk },
             JobMove.BuildReady when IsActiveAt(job, Station.Build) => Enter(job, Station.Verify),
             JobMove.VerifyPassed when IsActiveAt(job, Station.Verify) => Enter(job, Station.Review),
-            JobMove.ReviewPassed when IsActiveAt(job, Station.Review) => Enter(job, Station.You),
+            JobMove.ReviewPassed passed when IsActiveAt(job, Station.Review) => Enter(job, Station.You) with { Reason = passed.Reason },
             JobMove.FailRound failed when IsActiveAt(job, Station.Spec) => FailSpec(job, failed.Reason),
             JobMove.FailRound failed when IsActive(job) && job.Station is Station.Build or Station.Verify or Station.Review or Station.Deliver => FailRound(job, failed.Reason),
             JobMove.Post when IsActiveAt(job, Station.You) || IsKeptLocalAtYou(job) => Enter(job, Station.Deliver) with { IsDeliveryPending = true, IsKeptLocal = false },

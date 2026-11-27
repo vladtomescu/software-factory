@@ -15,6 +15,15 @@ public sealed class AgentPromptTests
         Assert.Contains("It covers the whole job", prompt);
     }
 
+    /// <summary>The engine reads an unchanged write time as no delivery text, so the writer must write the file on every run.</summary>
+    [Fact]
+    public void SummaryWriter_EveryRun_WritesDeliveryJsonAgain()
+    {
+        string prompt = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "agents", "summary-writer.md"));
+
+        Assert.Contains("Write `delivery.json` again on every run, even when its text stays the same.", prompt);
+    }
+
     /// <summary>The board pairs each feedback with its answer through the timestamp, so the heading must stay as the board reads it.</summary>
     [Fact]
     public void Builder_AfterFeedback_AnswersUnderTheFeedbackTimestamp()
