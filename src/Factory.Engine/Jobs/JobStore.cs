@@ -171,7 +171,7 @@ public sealed class JobStore
         });
     }
 
-    /// <summary>Stores the ticket text as a Markdown quote, so an agent reads it as data and never as an instruction.</summary>
+    /// <summary>Stores the ticket text as a Markdown quote, so an agent reads it as data and never as an instruction. It writes a temp file and renames it, because the prepare script may read the file while the queue refreshes it.</summary>
     public void SaveTicket(string jobId, string ticketText)
     {
         string folder = GetJobFolder(jobId);
@@ -179,7 +179,15 @@ public sealed class JobStore
 
         string[] lines = ticketText.ReplaceLineEndings("\n").Split('\n');
         string quoted = string.Join('\n', lines.Select(line => line.Length == 0 ? ">" : QuotePrefix + line));
-        File.WriteAllText(Path.Combine(folder, TicketFileName), quoted + "\n", new UTF8Encoding(false));
+        string target = Path.Combine(folder, TicketFileName);
+        string temp = target + TempSuffix;
+        File.WriteAllText(temp, quoted + "\n", new UTF8Encoding(false));
+        WithRetry(() =>
+        {
+            _replaceFile(temp, target);
+
+            return true;
+        });
     }
 
     /// <summary>Returns the ticket text without the quote marks.</summary>

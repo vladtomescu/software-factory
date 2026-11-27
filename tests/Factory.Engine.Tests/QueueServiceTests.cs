@@ -579,6 +579,54 @@ public sealed class QueueServiceTests : IDisposable
         Assert.Equal("t1", Assert.Single(Store.LoadAll()).TicketId);
     }
 
+    /// <summary>He removes the "Blocked by" line, and the poll releases the job. The prepare script must then read the ticket without that line.</summary>
+    [Fact]
+    public async Task PollAsync_TicketEditedWhileAtQueue_RewritesTheTicketText()
+    {
+        JsonObject ticket = Ticket("t1", blockersDone: false);
+        ticket["text"] = "Do it.\nBlocked by: #26";
+        _tickets.Add(ticket);
+        QueueService queue = NewQueue();
+        await queue.PollAsync();
+
+        ticket["text"] = "Do it.";
+        ticket["blockersDone"] = true;
+        await queue.PollAsync();
+
+        JobRecord job = Assert.Single(Store.LoadAll());
+        Assert.Null(job.ParkedFor);
+        Assert.Equal("t1: Title t1\n\nDo it.", Store.LoadTicket(job.Id));
+    }
+
+    [Fact]
+    public async Task PollAsync_TicketUnchanged_LeavesTheTicketFileAlone()
+    {
+        _tickets.Add(Ticket("t1"));
+        QueueService queue = NewQueue();
+        await queue.PollAsync();
+        string ticketFile = Path.Combine(Store.GetJobFolder("t1"), JobStore.TicketFileName);
+        DateTime writtenAt = new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(ticketFile, writtenAt);
+
+        await queue.PollAsync();
+
+        Assert.Equal(writtenAt, File.GetLastWriteTimeUtc(ticketFile));
+    }
+
+    [Fact]
+    public async Task PollAsync_TicketEditedPastQueue_KeepsTheTicketText()
+    {
+        _tickets.Add(Ticket("t1"));
+        QueueService queue = NewQueue();
+        await queue.PollAsync();
+        Store.Save(Store.Load("t1")! with { Station = Station.Build });
+
+        _tickets[0]["text"] = "New text";
+        await queue.PollAsync();
+
+        Assert.Equal("t1: Title t1\n\nText of t1\nsecond line", Store.LoadTicket("t1"));
+    }
+
     [Fact]
     public async Task PollAsync_JobAlreadyRunning_IsNotTouchedByBlockerSync()
     {

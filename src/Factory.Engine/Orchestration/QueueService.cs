@@ -132,6 +132,7 @@ public sealed class QueueService
                 JobRecord? job = jobs.FirstOrDefault(existing => existing.TicketId == ticket.Id);
                 if (job is not null)
                 {
+                    RefreshTicket(job, ticket);
                     SyncBlockers(job, ticket);
                 }
                 else if (ticket.StartMode == TicketStartMode.Auto)
@@ -236,10 +237,30 @@ public sealed class QueueService
     {
         string id = MakeJobId(ticket.Id);
         JobRecord job = new() { Id = id, TicketId = ticket.Id, TicketUrl = ticket.Url };
-        _store.SaveTicket(id, $"{ticket.Id}: {ticket.Title.ReplaceLineEndings(" ")}\n\n{ticket.Text}");
+        _store.SaveTicket(id, TicketText(ticket));
         _store.Save(job);
 
         return ticket.BlockersDone ? job : Move(job, ParkForBlockers(ticket));
+    }
+
+    private static string TicketText(QueuedTicket ticket)
+    {
+        return $"{ticket.Id}: {ticket.Title.ReplaceLineEndings(" ")}\n\n{ticket.Text}";
+    }
+
+    /// <summary>Writes the ticket text again while the job waits at Queue, so the prepare script reads the ticket as it is now, such as after he removed a "Blocked by" line. Past Queue the text stays as the spec writer read it.</summary>
+    private void RefreshTicket(JobRecord job, QueuedTicket ticket)
+    {
+        if (job.IsRejected || job.Station != Station.Queue)
+        {
+            return;
+        }
+
+        string text = TicketText(ticket);
+        if (_store.LoadTicket(job.Id) != text.ReplaceLineEndings("\n"))
+        {
+            _store.SaveTicket(job.Id, text);
+        }
     }
 
     private void SyncBlockers(JobRecord job, QueuedTicket ticket)
