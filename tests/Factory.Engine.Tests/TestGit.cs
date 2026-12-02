@@ -27,7 +27,8 @@ internal static class TestGit
         Run(folder, "-c", "user.name=Test", "-c", "user.email=test@test.invalid", "commit", "-q", "--no-verify", "-m", message);
     }
 
-    public static void Run(string folder, params string[] arguments)
+    /// <summary>Runs git, asserts that it succeeded and returns its trimmed output.</summary>
+    public static string Run(string folder, params string[] arguments)
     {
         ProcessStartInfo startInfo = new("git");
         startInfo.ArgumentList.Add("-C");
@@ -40,6 +41,8 @@ internal static class TestGit
         using CancellationTokenSource bound = new(Bound);
         ChildProcessResult result = ChildProcess.RunAsync(startInfo, killOnClose: true, bound.Token).GetAwaiter().GetResult();
         Assert.True(result.ExitCode == 0, $"git {string.Join(' ', arguments)} exited with {result.ExitCode}: {Encoding.UTF8.GetString(result.Stderr)}");
+
+        return Encoding.UTF8.GetString(result.Stdout).Trim();
     }
 
     /// <summary>Deletes a folder. Git writes its object files read-only, so a plain delete fails on Windows.</summary>

@@ -311,6 +311,11 @@ public sealed class DeliveryServiceTests : IDisposable
         return _service.DeliverAsync(JobId).WaitAsync(Bound);
     }
 
+    private Task<JobRecord> Post()
+    {
+        return _service.PostAsync(JobId).WaitAsync(Bound);
+    }
+
     private Task Poll(IReadOnlySet<string>? busy = null)
     {
         return PollAndWrapUp(_service, busy);
@@ -332,11 +337,11 @@ public sealed class DeliveryServiceTests : IDisposable
     }
 
     [Fact]
-    public void Post_AtYou_MovesToDeliverAndRunsNothingYet()
+    public async Task Post_AtYou_MovesToDeliverAndRunsNothingYet()
     {
         AtYou();
 
-        JobRecord job = _service.Post(JobId);
+        JobRecord job = await Post();
 
         Assert.Equal(Station.Deliver, job.Station);
         Assert.True(job.IsDeliveryPending);
@@ -345,18 +350,18 @@ public sealed class DeliveryServiceTests : IDisposable
     }
 
     [Fact]
-    public void Post_NotAtYou_IsRefused()
+    public async Task Post_NotAtYou_IsRefused()
     {
         Save(Base() with { Station = Station.Build });
 
-        Assert.Throws<IllegalJobMoveException>(() => _service.Post(JobId));
+        await Assert.ThrowsAsync<IllegalJobMoveException>(Post);
         Assert.Equal(Station.Build, Saved.Station);
     }
 
     [Theory]
     [InlineData(null)]
     [InlineData("""{"commitMessage":"fix: x"}""")]
-    public void Post_WithoutUsableDeliveryText_IsRefusedAndStaysAtYou(string? deliveryText)
+    public async Task Post_WithoutUsableDeliveryText_IsRefusedAndStaysAtYou(string? deliveryText)
     {
         AtYou();
         File.Delete(JobFile(StationRunner.DeliveryFileName));
@@ -365,17 +370,122 @@ public sealed class DeliveryServiceTests : IDisposable
             File.WriteAllText(JobFile(StationRunner.DeliveryFileName), deliveryText);
         }
 
-        JobActionRefusedException refused = Assert.Throws<JobActionRefusedException>(() => _service.Post(JobId));
+        JobActionRefusedException refused = await Assert.ThrowsAsync<JobActionRefusedException>(Post);
 
         Assert.Contains(StationRunner.DeliveryFileName, refused.Message);
         Assert.Equal(Station.You, Saved.Station);
+    }
+
+    private async Task<string> FingerprintNowAsync()
+    {
+        FingerprintResult now = await WorktreeFingerprint.TakeAsync(_worktree).WaitAsync(Bound);
+        Assert.Null(now.Error);
+
+        return now.Fingerprint;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PostAsync_WorktreeAsTheGateSawIt_MovesToDeliver(bool keptLocal)
+    {
+        Save(Base() with { Station = Station.You, IsKeptLocal = keptLocal, GateFingerprint = await FingerprintNowAsync() });
+
+        JobRecord job = await Post();
+
+        Assert.Equal(Station.Deliver, job.Station);
+        Assert.True(job.IsDeliveryPending);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PostAsync_WorktreeChangedSinceTheGate_RefusesOnceAndTheSecondPostGoesThrough(bool keptLocal)
+    {
+        Save(Base() with { Station = Station.You, IsKeptLocal = keptLocal, GateFingerprint = await FingerprintNowAsync() });
+        File.AppendAllText(Path.Combine(_worktree, "code.txt"), "more\n");
+        File.WriteAllText(Path.Combine(_worktree, "late.txt"), "late\n");
+
+        JobActionRefusedException refused = await Assert.ThrowsAsync<JobActionRefusedException>(Post);
+
+        Assert.Contains("code.txt, late.txt", refused.Message);
+        Assert.Contains("Post again", refused.Message);
+        Assert.Equal(Station.You, Saved.Station);
+        Assert.Equal(keptLocal, Saved.IsKeptLocal);
+        Assert.Equal(await FingerprintNowAsync(), Saved.GateFingerprint);
+
+        JobRecord job = await Post();
+
+        Assert.Equal(Station.Deliver, job.Station);
+    }
+
+    [Fact]
+    public async Task PostAsync_NoFingerprint_GoesThroughWithNoCheck()
+    {
+        AtYou();
+        File.WriteAllText(Path.Combine(_worktree, "late.txt"), "late\n");
+
+        JobRecord job = await Post();
+
+        Assert.Equal(Station.Deliver, job.Station);
+        Assert.Null(job.GateFingerprint);
+    }
+
+    [Fact]
+    public async Task PostAsync_GitCannotTakeTheFingerprint_RefusesWithTheGitError()
+    {
+        string plainFolder = Path.Combine(_root, "plain");
+        Directory.CreateDirectory(plainFolder);
+        Save(Base() with { Station = Station.You, WorktreeFolder = plainFolder, GateFingerprint = "a fingerprint" });
+
+        JobActionRefusedException refused = await Assert.ThrowsAsync<JobActionRefusedException>(Post);
+
+        Assert.Contains("git", refused.Message);
+        Assert.Equal(Station.You, Saved.Station);
+        Assert.Equal("a fingerprint", Saved.GateFingerprint);
+    }
+
+    [Fact]
+    public async Task DeliverAsync_PassingGate_StoresTheFingerprintOfTheSyncedWorktree()
+    {
+        AtYou();
+        await Post();
+        File.WriteAllText(Path.Combine(_worktree, "synced.txt"), "from the target\n");
+
+        JobRecord job = await Deliver();
+
+        Assert.Equal(ChangeUrl, job.ChangeUrl);
+        Assert.Equal(await FingerprintNowAsync(), job.GateFingerprint);
+    }
+
+    /// <summary>A failed Sync can leave the target's files in the worktree, so a fingerprint kept there would refuse his next Post for files he never saw.</summary>
+    [Theory]
+    [InlineData("gate")]
+    [InlineData("sync")]
+    public async Task DeliverAsync_FailedRoundAtTheLimit_ReachesYouWithNoFingerprint(string failure)
+    {
+        Save(Base() with { Station = Station.You, Round = JobStateMachine.DefaultMaxRounds, GateFingerprint = await FingerprintNowAsync() });
+        await Post();
+        if (failure == "gate")
+        {
+            _checksResults.Enqueue(Script(1, stderr: "a test failed"));
+        }
+        else
+        {
+            _syncResults.Enqueue(Script(1, """{"conflicts":["code.txt"]}""", "conflict"));
+        }
+
+        JobRecord job = await Deliver();
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Null(job.GateFingerprint);
     }
 
     [Fact]
     public async Task DeliverAsync_Posted_SyncsThenGatesThenPublishes()
     {
         AtYou();
-        _service.Post(JobId);
+        await Post();
 
         JobRecord job = await Deliver();
 
@@ -395,7 +505,7 @@ public sealed class DeliveryServiceTests : IDisposable
         _service.KeepLocal(JobId);
         Assert.Empty(_events);
 
-        JobRecord posted = _service.Post(JobId);
+        JobRecord posted = await Post();
         JobRecord job = await Deliver();
 
         Assert.False(posted.IsKeptLocal);
@@ -408,7 +518,7 @@ public sealed class DeliveryServiceTests : IDisposable
     {
         AtYou();
         _service.KeepLocal(JobId);
-        _service.Post(JobId);
+        await Post();
         _checksResults.Enqueue(Script(1, stderr: "a test failed"));
 
         JobRecord job = await Deliver();
@@ -446,7 +556,7 @@ public sealed class DeliveryServiceTests : IDisposable
     public async Task DeliverAsync_FailingGate_ReturnsToBuildWithoutPublishing()
     {
         AtYou();
-        _service.Post(JobId);
+        await Post();
         _checksResults.Enqueue(Script(1, stderr: "a test failed"));
 
         JobRecord job = await Deliver();
@@ -464,7 +574,7 @@ public sealed class DeliveryServiceTests : IDisposable
     public async Task DeliverAsync_ProtectedPathChanged_FailsTheGateFromTheDiff()
     {
         AtYou();
-        _service.Post(JobId);
+        await Post();
         File.AppendAllText(Path.Combine(_worktree, ProtectedFile), "changed\n");
 
         JobRecord job = await Deliver();
@@ -481,7 +591,7 @@ public sealed class DeliveryServiceTests : IDisposable
         File.AppendAllText(Path.Combine(_worktree, ProtectedFile), "changed\n");
 
         JobRecord allowed = await _service.AllowProtectedPathsAsync(JobId).WaitAsync(Bound);
-        _service.Post(JobId);
+        await Post();
         JobRecord job = await Deliver();
 
         Assert.Equal([ProtectedFile], allowed.AllowedProtectedPaths);
@@ -503,7 +613,7 @@ public sealed class DeliveryServiceTests : IDisposable
     public async Task DeliverAsync_FailingGateAtTheLimit_GoesToYouWithTheReason()
     {
         AtYou(round: JobStateMachine.DefaultMaxRounds);
-        _service.Post(JobId);
+        await Post();
         _checksResults.Enqueue(Script(1));
 
         JobRecord job = await Deliver();
@@ -517,7 +627,7 @@ public sealed class DeliveryServiceTests : IDisposable
     public async Task DeliverAsync_ConflictInSync_ReturnsToBuildWithTheConflictList()
     {
         AtYou();
-        _service.Post(JobId);
+        await Post();
         _syncResults.Enqueue(Script(1, """{"conflicts":["a.txt","b.txt"]}""", "conflict"));
 
         JobRecord job = await Deliver();
@@ -532,7 +642,7 @@ public sealed class DeliveryServiceTests : IDisposable
     public async Task DeliverAsync_SyncFailureWithoutConflicts_ReturnsToBuildWithTheScriptText()
     {
         AtYou();
-        _service.Post(JobId);
+        await Post();
         _syncResults.Enqueue(Script(1, """{"conflicts":[]}""", "Nothing to deliver."));
 
         JobRecord job = await Deliver();
@@ -559,7 +669,7 @@ public sealed class DeliveryServiceTests : IDisposable
     public async Task DeliverAsync_EnvironmentFailure_ParksWithNoRoundUsedAndTryAgainFinishes(string failure, string[] expectedEvents)
     {
         AtYou();
-        _service.Post(JobId);
+        await Post();
         switch (failure)
         {
             case "sync exit 2":
@@ -604,7 +714,7 @@ public sealed class DeliveryServiceTests : IDisposable
     public async Task DeliverAsync_AfterARestart_ContinuesThePendingDelivery()
     {
         AtYou();
-        _service.Post(JobId);
+        await Post();
 
         DeliveryService restarted = NewService();
         JobRecord pending = Assert.Single(restarted.GetPendingDeliveries());
@@ -617,7 +727,7 @@ public sealed class DeliveryServiceTests : IDisposable
     public async Task DeliverAsync_Cancelled_KeepsTheDeliveryPending()
     {
         AtYou();
-        _service.Post(JobId);
+        await Post();
         using CancellationTokenSource cancelled = new();
         DeliveryService cancelling = new(_store, _machine, NewStation(), (_, _, token) =>
         {
@@ -860,7 +970,7 @@ public sealed class DeliveryServiceTests : IDisposable
     public async Task DeliverAsync_ConflictThenPause_KeepsTheConflictListInTheRoundFolder()
     {
         AtYou();
-        _service.Post(JobId);
+        await Post();
         _syncResults.Enqueue(Script(1, """{"conflicts":["code.txt","other.txt"]}""", "rebase conflicts"));
 
         JobRecord failed = await Deliver();
@@ -881,7 +991,7 @@ public sealed class DeliveryServiceTests : IDisposable
     public async Task DeliverAsync_FailingGate_WritesTheFailReasonNextToTheGateFile()
     {
         AtYou();
-        _service.Post(JobId);
+        await Post();
         _checksResults.Enqueue(Script(1, stderr: "a check failed"));
 
         await Deliver();
@@ -1216,6 +1326,19 @@ public sealed class DeliveryServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task TakeBranchHeadAsync_CommitsTaken_StoresTheNewFingerprintSoTheNextPostGoesThrough()
+    {
+        Save(Base() with { Station = Station.Deliver, ChangeUrl = ChangeUrl, ChangeNextStep = NextStep, GateFingerprint = await FingerprintNowAsync() });
+        File.WriteAllText(Path.Combine(_worktree, "taken.txt"), "from outside the factory\n");
+
+        JobRecord job = await _service.TakeBranchHeadAsync(JobId).WaitAsync(Bound);
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal(await FingerprintNowAsync(), job.GateFingerprint);
+        Assert.Equal(Station.Deliver, (await Post()).Station);
+    }
+
+    [Fact]
     public async Task TakeBranchHeadAsync_ScriptRefuses_KeepsTheJobAtDeliverAndNamesTheConflicts()
     {
         WithOpenChange();
@@ -1384,12 +1507,12 @@ public sealed class DeliveryServiceTests : IDisposable
     }
 
     [Fact]
-    public void Post_JobActionStarting_IsRefusedAndStaysAtYou()
+    public async Task Post_JobActionStarting_IsRefusedAndStaysAtYou()
     {
         AtYou();
         _jobActionStarting = true;
 
-        Assert.Throws<JobActionRefusedException>(() => _service.Post(JobId));
+        await Assert.ThrowsAsync<JobActionRefusedException>(Post);
 
         Assert.Equal(Station.You, Saved.Station);
     }
@@ -1523,7 +1646,7 @@ public sealed class DeliveryServiceTests : IDisposable
     {
         Save(Base() with { Station = Station.You, ChangeUrl = ChangeUrl, ChangeNextStep = NextStep });
 
-        JobRecord approved = _service.Post(JobId);
+        JobRecord approved = await Post();
         Assert.True(approved.IsDeliveryPending);
         Assert.Single(_service.GetPendingDeliveries());
 
@@ -1750,7 +1873,7 @@ public sealed class DeliveryServiceTests : IDisposable
         Assert.Null(closed.ChangeUrl);
         Assert.Equal([StateEvent], _events);
 
-        _service.Post(JobId);
+        await Post();
         _publishResults.Enqueue(Published(NewChangeUrl));
         JobRecord reopened = await Deliver();
 
@@ -1857,7 +1980,7 @@ public sealed class DeliveryServiceTests : IDisposable
         File.WriteAllText(Path.Combine(jobFolder, StationRunner.DeliveryFileName), DeliveryText);
         store.Save(store.Load(jobId)! with { Station = Station.You, Round = 1, WorktreeFolder = worktree, TargetBranch = "main", RoutedBuilderModel = "sonnet", Risk = JobRisk.Low });
 
-        service.Post(jobId);
+        await service.PostAsync(jobId).WaitAsync(Bound);
         JobRecord delivered = await service.DeliverAsync(jobId).WaitAsync(Bound);
 
         Assert.True(delivered.ChangeUrl is not null, delivered.Reason);

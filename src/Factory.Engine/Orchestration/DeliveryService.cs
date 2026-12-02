@@ -127,22 +127,42 @@ public sealed class DeliveryService
 
     /// <summary>Takes his Post, from You or from the local shelf: the job moves to Deliver. Its one commit, push and change follow in <see cref="DeliverAsync"/>. The move stops a running job action before the delivery touches the worktree.</summary>
     /// <exception cref="IllegalJobMoveException">The job waits neither at You nor on the local shelf.</exception>
-    /// <exception cref="JobActionRefusedException">The job has no usable delivery text, so You could not show what would go out, or a job action still starts. Feedback or Reject stay open.</exception>
-    public JobRecord Post(string jobId)
+    /// <exception cref="JobActionRefusedException">The job has no usable delivery text, so You could not show what would go out, or a job action still starts. The worktree changed since the last passed gate, or git could not tell. Feedback or Reject stay open.</exception>
+    public async Task<JobRecord> PostAsync(string jobId, CancellationToken cancellationToken = default)
     {
-        lock (_moveLock)
+        RefuseWhileTestingStarts(jobId, "Post");
+        JobRecord job = LoadJob(jobId);
+        _machine.Apply(job, new JobMove.Post());
+        string deliveryFile = Path.Combine(_store.GetJobFolder(jobId), StationRunner.DeliveryFileName);
+        if (!File.Exists(deliveryFile) || !StationRunner.HasDeliveryFields(deliveryFile))
         {
-            RefuseWhileTestingStarts(jobId, "Post");
-            JobRecord moved = _machine.Apply(LoadJob(jobId), new JobMove.Post());
-            string deliveryFile = Path.Combine(_store.GetJobFolder(jobId), StationRunner.DeliveryFileName);
-            if (!File.Exists(deliveryFile) || !StationRunner.HasDeliveryFields(deliveryFile))
-            {
-                throw new JobActionRefusedException($"The job has no usable {StationRunner.DeliveryFileName}, so nothing can go out. Use Feedback for another round, or Reject.");
-            }
+            throw new JobActionRefusedException($"The job has no usable {StationRunner.DeliveryFileName}, so nothing can go out. Use Feedback for another round, or Reject.");
+        }
 
-            _store.Save(moved);
+        await RefuseChangeSinceGateAsync(job, cancellationToken);
 
-            return moved;
+        return Move(jobId, new JobMove.Post());
+    }
+
+    /// <summary>A change since the last passed gate refuses the Post once. The refusal stores the new fingerprint, so his second Post delivers the change. A job with no fingerprint gets no check.</summary>
+    private async Task RefuseChangeSinceGateAsync(JobRecord job, CancellationToken cancellationToken)
+    {
+        if (job.GateFingerprint is null || job.WorktreeFolder is null)
+        {
+            return;
+        }
+
+        FingerprintCheck check = await WorktreeFingerprint.CompareAsync(job.WorktreeFolder, job.GateFingerprint, cancellationToken);
+        if (check.Error is not null)
+        {
+            throw new JobActionRefusedException($"The engine could not take the worktree's fingerprint, so it cannot tell what changed since the review: {check.Error}");
+        }
+
+        if (check.Difference is not null)
+        {
+            RecordFingerprint(job.Id, check.Fingerprint);
+
+            throw new JobActionRefusedException($"The worktree changed after the gate and the review: {check.Difference}. Post again to deliver these changes.");
         }
     }
 
@@ -362,7 +382,7 @@ public sealed class DeliveryService
         }
     }
 
-    /// <summary>Takes his Take branch head click: the job's running actions stop, then the deliver script's Take step fetches the commits that came into the job branch from outside the factory. The job returns to You with those commits in its reason, so he reviews them before his next Post delivers them.</summary>
+    /// <summary>Takes his Take branch head click: the job's running actions stop, then the deliver script's Take step fetches the commits that came into the job branch from outside the factory. The job returns to You with those commits in its reason, so he reviews them before his next Post delivers them. The job stores the worktree's new fingerprint, so that Post goes through.</summary>
     /// <exception cref="JobActionRefusedException">The job has no open change at Deliver, the merge already went through, another step holds it, or the script refused or failed. The message says why, and the job stays at Deliver.</exception>
     public async Task<JobRecord> TakeBranchHeadAsync(string jobId, CancellationToken cancellationToken = default)
     {
@@ -388,7 +408,10 @@ public sealed class DeliveryService
                 throw new JobActionRefusedException(DescribeTakeRefusal(take));
             }
 
-            JobRecord moved = Move(jobId, new JobMove.BranchTaken(DescribeTakenCommits(take)));
+            // He reviews the taken commits at You, so they must not refuse his next Post. A fingerprint git cannot take means no check.
+            string worktree = job.WorktreeFolder ?? throw new InvalidOperationException($"Job {jobId} has no worktree.");
+            FingerprintResult fingerprint = await WorktreeFingerprint.TakeAsync(worktree, cancellationToken);
+            JobRecord moved = MoveWithFingerprint(jobId, new JobMove.BranchTaken(DescribeTakenCommits(take)), fingerprint.Error is null ? fingerprint.Fingerprint : null);
             _branchMoved.TryRemove(jobId, out _);
 
             return moved;
@@ -572,12 +595,15 @@ public sealed class DeliveryService
                 return Move(job.Id, new JobMove.Park(ParkReason.Environment, gate.Reason!));
         }
 
+        RecordFingerprint(job.Id, gate.Fingerprint);
+
         return await PublishAsync(job, jobFolder, cancellationToken);
     }
 
+    /// <summary>A failed delivery round clears the fingerprint. A failed gate proves nothing, and a failed Sync can leave the target's files in the worktree.</summary>
     private JobRecord FailRound(JobRecord job, string reason)
     {
-        JobRecord moved = Move(job.Id, new JobMove.FailRound(reason));
+        JobRecord moved = MoveWithFingerprint(job.Id, new JobMove.FailRound(reason), null);
         _station.WriteFailReason(job, reason);
 
         return moved;
@@ -847,6 +873,29 @@ public sealed class DeliveryService
         lock (_moveLock)
         {
             JobRecord moved = _machine.Apply(LoadJob(jobId), move);
+            _store.Save(moved);
+
+            return moved;
+        }
+    }
+
+    private JobRecord RecordFingerprint(string jobId, string? fingerprint)
+    {
+        lock (_moveLock)
+        {
+            JobRecord recorded = JobStateMachine.RecordGateFingerprint(LoadJob(jobId), fingerprint);
+            _store.Save(recorded);
+
+            return recorded;
+        }
+    }
+
+    /// <summary>Moves the job and stores the fingerprint in one save.</summary>
+    private JobRecord MoveWithFingerprint(string jobId, JobMove move, string? fingerprint)
+    {
+        lock (_moveLock)
+        {
+            JobRecord moved = JobStateMachine.RecordGateFingerprint(_machine.Apply(LoadJob(jobId), move), fingerprint);
             _store.Save(moved);
 
             return moved;

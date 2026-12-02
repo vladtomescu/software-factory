@@ -12,6 +12,7 @@ A local engine that turns tickets into reviewed code changes with headless Claud
 - A verifier or reviewer that fails or writes no verdict runs once more. Only a second failure costs a round. A review that asks for changes starts no second run.
 - The engine checks `verify.md` against the spec. It needs an entry for each acceptance criterion, and a verdict that fits each status. A mismatch counts as no verdict.
 - A person approves on the board. One approval allows one commit, one push and one change.
+- Each passed gate stores a fingerprint of the worktree in `job.json`. A file that changes after the gate fails the verifier's or the reviewers' round. At Post such a change refuses the first Post and names the paths. A second Post delivers them. Taking a fingerprint writes loose objects into the repo's object store.
 - The board shows state, diffs, questions and panels. A person merges only through the Merge button or by hand.
 - The builder answers each feedback under `## Answers` in `build.md`. The board shows each feedback with its answer at the top of the job page.
 - The engine holds no tracker code and no code host code. Client scripts do all of that.

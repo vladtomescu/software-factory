@@ -21,8 +21,8 @@ public enum GateOutcome
     EnvironmentFailure,
 }
 
-/// <summary>The result of one gate. <see cref="Reason"/> says why it did not pass, and the round's <c>gate.md</c> holds the log.</summary>
-public sealed record GateResult(GateOutcome Outcome, string? Reason);
+/// <summary>The result of one gate. <see cref="Reason"/> says why it did not pass, and the round's <c>gate.md</c> holds the log. A passed gate carries the worktree's <see cref="Fingerprint"/>.</summary>
+public sealed record GateResult(GateOutcome Outcome, string? Reason, string? Fingerprint = null);
 
 /// <summary>One line of <c>runs.jsonl</c>: what the engine keeps of one run.</summary>
 public sealed record RunLogEntry
@@ -210,7 +210,7 @@ public sealed class StationRunner
             : new ChangedPathsResult(ChangedPaths.ProtectedNotAllowed(changed.Paths, _config.ProtectedPaths, job.AllowedProtectedPaths), null);
     }
 
-    /// <summary>Runs the gate on the job's current code and writes the round's <c>gate.md</c>. The protected paths come from the job's diff, so a failure there skips the client's checks. The paths he allowed for this job pass.</summary>
+    /// <summary>Runs the gate on the job's current code and writes the round's <c>gate.md</c>. The protected paths come from the job's diff, so a failure there skips the client's checks. The paths he allowed for this job pass. After passed checks the engine takes the worktree's fingerprint, and a fingerprint git cannot take is an environment failure.</summary>
     public async Task<GateResult> RunGateAsync(JobRecord job, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(job);
@@ -235,10 +235,20 @@ public sealed class StationRunner
 
         return checks.Outcome switch
         {
-            ScriptOutcome.Success => WriteGate(job, GateOutcome.Passed, null, log),
+            ScriptOutcome.Success => await PassGateAsync(job, job.WorktreeFolder, log, cancellationToken),
             ScriptOutcome.Failure => WriteGate(job, GateOutcome.Failed, $"The checks failed. The log is in {RoundFolderName(job.Round)}/{GateFileName}.", log),
             _ => WriteGate(job, GateOutcome.EnvironmentFailure, $"The checks could not run (exit code {checks.ExitCode}): {checks.Stderr.Trim()}", log),
         };
+    }
+
+    /// <summary>The fingerprint comes after the checks, so a file the checks write counts as part of what they passed.</summary>
+    private async Task<GateResult> PassGateAsync(JobRecord job, string worktree, string log, CancellationToken cancellationToken)
+    {
+        FingerprintResult fingerprint = await WorktreeFingerprint.TakeAsync(worktree, cancellationToken);
+
+        return fingerprint.Error is null
+            ? WriteGate(job, GateOutcome.Passed, null, log) with { Fingerprint = fingerprint.Fingerprint }
+            : WriteGate(job, GateOutcome.EnvironmentFailure, $"The engine could not take the worktree's fingerprint: {fingerprint.Error}", log);
     }
 
     /// <summary>Writes why the job's current round failed into its round folder. A later park or try again changes the job's reason, and this file keeps the text for the builder and the summary writer.</summary>
@@ -288,6 +298,7 @@ public sealed class StationRunner
     private async Task<JobRecord> RunBuildAsync(JobRecord job, CancellationToken cancellationToken)
     {
         string role = ModelRouter.BuilderRole;
+        job = KeepFingerprint(job, null);
         (job, RunResult result, string output) = await RunAgentAsync(job, role, JobStateMachine.BuilderModel(job, _config.StepUp), Path.Combine(_store.GetJobFolder(job.Id), BuildFileName), cancellationToken);
         if (result.Outcome != RunOutcome.Succeeded)
         {
@@ -314,9 +325,10 @@ public sealed class StationRunner
             case GateOutcome.EnvironmentFailure:
                 return Move(job, new JobMove.Park(ParkReason.Environment, gate.Reason!));
             case GateOutcome.Failed:
-                return await FailRoundAsync(job, gate.Reason!, cancellationToken);
+                return await FailRoundAsync(KeepFingerprint(job, null), gate.Reason!, cancellationToken);
         }
 
+        job = KeepFingerprint(job, gate.Fingerprint);
         string role = ModelRouter.VerifierRole;
         string model = _router.ModelFor(role, job.Risk);
         string outputFile = Path.Combine(RoundFolder(job), VerifyFileName);
@@ -331,6 +343,11 @@ public sealed class StationRunner
         {
             File.Delete(outputFile);
             (job, result, output) = await RunAgentAsync(job, role, model, outputFile, cancellationToken);
+        }
+
+        if (!result.PausesJob && await StopForWorktreeChangeAsync(job, role, $"The {role} changed the worktree after the gate", cancellationToken) is { } stopped)
+        {
+            return stopped;
         }
 
         if (result.Outcome != RunOutcome.Succeeded)
@@ -353,7 +370,7 @@ public sealed class StationRunner
         };
     }
 
-    /// <summary>Starts every reviewer at once and waits for all of them. A pause wins over a verdict, because a later run repeats the whole review and costs no round. A reviewer that failed or wrote no verdict runs once more, unless a review asks for changes.</summary>
+    /// <summary>Starts every reviewer at once and waits for all of them. A pause wins over a verdict, because a later run repeats the whole review and costs no round. A reviewer that failed or wrote no verdict runs once more, unless a review asks for changes. After the last runs the engine compares the worktree with the gate's fingerprint once.</summary>
     private async Task<JobRecord> RunReviewAsync(JobRecord job, CancellationToken cancellationToken)
     {
         IReadOnlyList<ReviewerAssignment> reviewers = _router.Reviewers(job.Risk, HasSecuritySurface(job));
@@ -392,6 +409,12 @@ public sealed class StationRunner
             {
                 return Pause(job, second[pausedAt].Result);
             }
+        }
+
+        // A person can change the worktree while the job is parked at Review, so the reason blames no reviewer.
+        if (await StopForWorktreeChangeAsync(job, "review", "The worktree changed between the gate and the end of the review", cancellationToken) is { } stopped)
+        {
+            return stopped;
         }
 
         int failedAt = Array.FindIndex(finished, run => run.Result.Outcome != RunOutcome.Succeeded);
@@ -500,6 +523,40 @@ public sealed class StationRunner
     private async Task<JobRecord> StopForRunProblemAsync(JobRecord job, string role, RunResult result, CancellationToken cancellationToken)
     {
         return result.PausesJob ? Pause(job, result) : await FailRoundAsync(job, DescribeFailure(role, result), cancellationToken);
+    }
+
+    /// <summary>Compares the worktree with the fingerprint of the last passed gate. A change fails the round, and a fingerprint git cannot take parks the job. Returns null when the worktree is unchanged or the job has no fingerprint.</summary>
+    /// <param name="job">The job.</param>
+    /// <param name="step">The step that just ended, as the park reason names it.</param>
+    /// <param name="change">The start of the failure reason. The changed paths follow it.</param>
+    /// <param name="cancellationToken">Ends git.</param>
+    private async Task<JobRecord?> StopForWorktreeChangeAsync(JobRecord job, string step, string change, CancellationToken cancellationToken)
+    {
+        if (job.GateFingerprint is null || job.WorktreeFolder is null)
+        {
+            return null;
+        }
+
+        FingerprintCheck check = await WorktreeFingerprint.CompareAsync(job.WorktreeFolder, job.GateFingerprint, cancellationToken);
+        if (check.Error is not null)
+        {
+            return Move(job, new JobMove.Park(ParkReason.Environment, $"The engine could not take the worktree's fingerprint after the {step}: {check.Error}"));
+        }
+
+        return check.Difference is null ? null : await FailRoundAsync(job, $"{change}: {check.Difference}.", cancellationToken);
+    }
+
+    private JobRecord KeepFingerprint(JobRecord job, string? fingerprint)
+    {
+        if (job.GateFingerprint == fingerprint)
+        {
+            return job;
+        }
+
+        JobRecord updated = JobStateMachine.RecordGateFingerprint(job, fingerprint);
+        _store.Save(updated);
+
+        return updated;
     }
 
     /// <summary>Fails the round. When that sends the job to You, the summary writer runs first, so You has the summary and the exact delivery text. Its problems stay in the reason, because no round is left.</summary>

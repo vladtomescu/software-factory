@@ -662,7 +662,9 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
     [Fact]
     public async Task TakeBranchHead_ChangeOpenAtDeliver_ReturnsTheJobToYou()
     {
-        AddJob("take-1", Station.Deliver, job => job with { ChangeUrl = "https://code.test/change/t1", ChangeNextStep = "merge t1" });
+        string worktree = Path.Combine(_factory.ClientFolder, "take-1-worktree");
+        TestGit.Init(worktree);
+        AddJob("take-1", Station.Deliver, job => job with { WorktreeFolder = worktree, ChangeUrl = "https://code.test/change/t1", ChangeNextStep = "merge t1" });
         AddJob("take-2", Station.You, job => job with { ChangeUrl = "https://code.test/change/t2" });
 
         HttpResponseMessage response = await _client.PostAsync("/api/jobs/take-1/take-branch-head", null);

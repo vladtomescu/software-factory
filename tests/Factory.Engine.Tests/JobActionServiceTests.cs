@@ -650,7 +650,7 @@ public sealed class JobActionServiceTests : IDisposable
 
             if (approve)
             {
-                host.Delivery.Post(JobId);
+                await host.Delivery.PostAsync(JobId).WaitAsync(Bound);
             }
             else
             {

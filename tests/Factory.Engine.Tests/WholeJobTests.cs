@@ -248,7 +248,7 @@ public sealed class WholeJobTests : IDisposable
         Assert.False(File.Exists(changeFile));
         Assert.Equal("0", Git(Worktree(JobId), "rev-list", "--count", "main..HEAD"));
 
-        host.Delivery.Post(JobId);
+        await host.Delivery.PostAsync(JobId).WaitAsync(Bound);
         JobRecord delivered = await WaitForJobAsync(host, JobId, job => job.ChangeUrl is not null);
 
         Assert.Equal(Station.Deliver, delivered.Station);
@@ -267,6 +267,32 @@ public sealed class WholeJobTests : IDisposable
         Assert.Empty(host.JobFaults);
     }
 
+    /// <summary>The summary writer runs after the review's check, so a file it writes in the worktree reaches You unchecked. His first Post names it.</summary>
+    [Fact]
+    public async Task WholeJob_SummaryWriterChangesTheWorktree_FirstPostNamesTheFileAndTheSecondDelivers()
+    {
+        AddTicket(JobId);
+        _runner.Next(SummaryWriter, (runner, request, _) =>
+        {
+            File.WriteAllText(Path.Combine(request.WorktreeFolder, "notes.txt"), "a note\n");
+
+            return runner.WriteSummary(request);
+        });
+        FactoryHost host = StartHost();
+        JobRecord atYou = await WaitForJobAsync(host, JobId, job => job.Station == Station.You);
+
+        Assert.Equal(1, atYou.Round);
+        JobActionRefusedException refused = await Assert.ThrowsAsync<JobActionRefusedException>(() => host.Delivery.PostAsync(JobId).WaitAsync(Bound));
+        Assert.Contains("notes.txt", refused.Message);
+        Assert.Equal(Station.You, _store.Load(JobId)!.Station);
+
+        await host.Delivery.PostAsync(JobId).WaitAsync(Bound);
+        JobRecord delivered = await WaitForJobAsync(host, JobId, job => job.ChangeUrl is not null);
+
+        Assert.Contains("notes.txt", Git(Worktree(JobId), "show", "--name-only", "--format=", "HEAD"));
+        Assert.Equal(Station.Deliver, delivered.Station);
+    }
+
     [Fact]
     public async Task WholeJob_MergedBlocker_StartsTheBlockedJobWithNoAction()
     {
@@ -278,7 +304,7 @@ public sealed class WholeJobTests : IDisposable
         await WaitForJobAsync(host, JobId, job => job.Station == Station.You);
         Assert.Equal(Station.Queue, _store.Load(OtherJobId)!.Station);
 
-        host.Delivery.Post(JobId);
+        await host.Delivery.PostAsync(JobId).WaitAsync(Bound);
         await WaitForJobAsync(host, JobId, job => job.ChangeUrl is not null);
         MergeChange(JobId);
 
@@ -315,7 +341,7 @@ public sealed class WholeJobTests : IDisposable
         });
         FactoryHost host = StartHost();
         await WaitForJobAsync(host, JobId, job => job.Station == Station.You);
-        host.Delivery.Post(JobId);
+        await host.Delivery.PostAsync(JobId).WaitAsync(Bound);
         await WaitForJobAsync(host, JobId, job => job.ChangeUrl is not null);
         MergeChange(JobId);
         await WaitForAsync(() => _runner.Roles.Contains(FindingsWriter), "the findings run");
@@ -830,7 +856,7 @@ public sealed class WholeJobTests : IDisposable
             return WriteAsync(request, Path.Combine(StationRunner.RoundFolderName(round), fileName), text);
         }
 
-        private Task<RunResult> WriteSummary(AgentRunRequest request)
+        public Task<RunResult> WriteSummary(AgentRunRequest request)
         {
             JsonObject delivery = new() { ["commitMessage"] = CommitMessage, ["changeTitle"] = ChangeTitle, ["changeDescription"] = "It adds a greeting file." };
             WriteAsync(request, StationRunner.DeliveryFileName, delivery.ToJsonString());

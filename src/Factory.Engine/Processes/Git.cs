@@ -3,13 +3,18 @@ using System.Text;
 
 namespace Factory.Engine.Processes;
 
-/// <summary>Runs git for the engine's reads: the paths a job changes, its diff and the project rules.</summary>
+/// <summary>Runs git for the engine's reads: the paths a job changes, its diff, the project rules and the worktree's fingerprint.</summary>
 internal static class Git
 {
-    /// <summary>Runs git in the worktree. An exit code above <paramref name="highestGoodExitCode"/> gives an error text.</summary>
-    public static async Task<(string Output, string? Error)> RunAsync(string worktree, string[] arguments, CancellationToken cancellationToken, int highestGoodExitCode = 0)
+    /// <summary>Runs git in the worktree. An exit code above <paramref name="highestGoodExitCode"/> gives an error text. An <paramref name="indexFile"/> replaces the worktree's own index for this run.</summary>
+    public static async Task<(string Output, string? Error)> RunAsync(string worktree, string[] arguments, CancellationToken cancellationToken, int highestGoodExitCode = 0, string? indexFile = null)
     {
         ProcessStartInfo startInfo = new("git");
+        if (indexFile is not null)
+        {
+            startInfo.Environment["GIT_INDEX_FILE"] = indexFile;
+        }
+
         startInfo.ArgumentList.Add("-C");
         startInfo.ArgumentList.Add(worktree);
         foreach (string argument in arguments)

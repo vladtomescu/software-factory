@@ -47,6 +47,7 @@ public class JobStateMachineTests
         ["Verify/UsageLimit"] = BuiltJob with { Station = Station.Verify, ParkedFor = ParkReason.UsageLimit },
         ["Verify/Environment"] = BuiltJob with { Station = Station.Verify, ParkedFor = ParkReason.Environment },
         ["Review/UsageLimit"] = BuiltJob with { Station = Station.Review, ParkedFor = ParkReason.UsageLimit },
+        ["Review/Environment"] = BuiltJob with { Station = Station.Review, ParkedFor = ParkReason.Environment },
         ["Deliver/Environment"] = BuiltJob with { Station = Station.Deliver, ParkedFor = ParkReason.Environment },
         ["DeliverPending"] = BuiltJob with { Station = Station.Deliver, IsDeliveryPending = true },
         ["DeliverPendingOpenChange"] = BuiltJob with { Station = Station.Deliver, IsDeliveryPending = true, ChangeUrl = ChangeUrl },
@@ -125,6 +126,7 @@ public class JobStateMachineTests
         [("Review", "ReviewPassed")] = (Station.You, null, false),
         [("Review", "FailRound")] = (Station.Build, null, false),
         [("Review", "Park:UsageLimit")] = (Station.Review, ParkReason.UsageLimit, false),
+        [("Review", "Park:Environment")] = (Station.Review, ParkReason.Environment, false),
 
         [("You", "Post")] = (Station.Deliver, null, false),
         [("You", "Feedback")] = (Station.Build, null, false),
@@ -199,6 +201,7 @@ public class JobStateMachineTests
         [("ReviewOpenChange", "ReviewPassed")] = (Station.You, null, false),
         [("ReviewOpenChange", "FailRound")] = (Station.Build, null, false),
         [("ReviewOpenChange", "Park:UsageLimit")] = (Station.Review, ParkReason.UsageLimit, false),
+        [("ReviewOpenChange", "Park:Environment")] = (Station.Review, ParkReason.Environment, false),
         [("ReviewOpenChange", "ChangeMerged")] = (Station.Merged, null, false),
         [("ReviewOpenChange", "ChangeClosed")] = (Station.You, null, false),
 
@@ -228,6 +231,7 @@ public class JobStateMachineTests
         [("Verify/UsageLimit", "TryAgain")] = (Station.Verify, null, false),
         [("Verify/Environment", "TryAgain")] = (Station.Verify, null, false),
         [("Review/UsageLimit", "TryAgain")] = (Station.Review, null, false),
+        [("Review/Environment", "TryAgain")] = (Station.Review, null, false),
         [("Deliver/Environment", "TryAgain")] = (Station.Deliver, null, false),
     };
 
@@ -353,13 +357,14 @@ public class JobStateMachineTests
     [Theory]
     [InlineData("You", "Feedback")]
     [InlineData("Rejected", "Retry")]
-    public void Apply_NewBuildBudget_ClearsTheAllowedProtectedPaths(string state, string move)
+    public void Apply_NewBuildBudget_ClearsTheAllowedProtectedPathsAndTheGateFingerprint(string state, string move)
     {
-        JobRecord allowed = States[state] with { AllowedProtectedPaths = ["Directory.Packages.props"] };
+        JobRecord allowed = States[state] with { AllowedProtectedPaths = ["Directory.Packages.props"], GateFingerprint = "a fingerprint" };
 
         JobRecord moved = _machine.Apply(allowed, Moves[move]);
 
         Assert.Empty(moved.AllowedProtectedPaths);
+        Assert.Null(moved.GateFingerprint);
     }
 
     [Theory]

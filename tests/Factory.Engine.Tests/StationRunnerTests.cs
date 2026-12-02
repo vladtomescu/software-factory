@@ -727,6 +727,100 @@ public sealed class StationRunnerTests : IDisposable
         Assert.Equal(1, job.Round);
     }
 
+    private async Task<string> FingerprintNowAsync()
+    {
+        FingerprintResult now = await WorktreeFingerprint.TakeAsync(_worktree).WaitAsync(Bound);
+        Assert.Null(now.Error);
+
+        return now.Fingerprint;
+    }
+
+    [Fact]
+    public async Task RunAsync_WorktreeUnchangedAfterTheGate_ReachesYouWithItsFingerprint()
+    {
+        JobRecord job = await Drive(NewStation());
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal(1, job.Round);
+        Assert.Equal(await FingerprintNowAsync(), job.GateFingerprint);
+    }
+
+    [Theory]
+    [InlineData(Verifier, "verify.md", "# Verify\n\npassed\n", "The verifier changed the worktree after the gate: stray.txt.")]
+    [InlineData(CodeReviewer, "review-code.md", "VERDICT: PASS\n", "The worktree changed between the gate and the end of the review: stray.txt.")]
+    public async Task RunAsync_RunChangesTheWorktreeAfterTheGate_FailsTheRoundAndNamesThePath(string role, string fileName, string text, string expected)
+    {
+        _runner.Next(role, (runner, request) =>
+        {
+            File.WriteAllText(Path.Combine(_worktree, "stray.txt"), "stray\n");
+            runner.WriteInRound(request, fileName, text);
+
+            return Task.FromResult(FakeRunner.Ok());
+        });
+
+        JobRecord job = await Drive(NewStation());
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal(2, job.Round);
+        Assert.Equal(expected, _runner.Calls.Where(call => call.Role == Builder).Last().JobAtStart.Reason);
+        Assert.Contains(expected, File.ReadAllText(RoundFile(1, StationRunner.FailReasonFileName)));
+    }
+
+    [Theory]
+    [InlineData(Verifier, "verify.md", "# Verify\n\npassed\n", Station.Verify)]
+    [InlineData(CodeReviewer, "review-code.md", "VERDICT: PASS\n", Station.Review)]
+    public async Task RunAsync_GitCannotTakeTheFingerprint_ParksForTheEnvironmentAndTryAgainRunsTheStationAgain(string role, string fileName, string text, Station parkedAt)
+    {
+        string gitFolder = Path.Combine(_worktree, ".git");
+        string movedGitFolder = Path.Combine(_root, "moved-git");
+        _runner.Next(role, (runner, request) =>
+        {
+            Directory.Move(gitFolder, movedGitFolder);
+            runner.WriteInRound(request, fileName, text);
+
+            return Task.FromResult(FakeRunner.Ok());
+        });
+        StationRunner station = NewStation();
+
+        JobRecord parked = await Drive(station);
+
+        Assert.Equal(parkedAt, parked.Station);
+        Assert.Equal(ParkReason.Environment, parked.ParkedFor);
+        Assert.Equal(1, parked.Round);
+        Assert.Contains("fingerprint", parked.Reason);
+
+        Directory.Move(movedGitFolder, gitFolder);
+        station.TryAgain(JobId);
+        JobRecord job = await Drive(station);
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal(1, job.Round);
+        Assert.Equal(2, _runner.Roles.Count(called => called == role));
+    }
+
+    [Fact]
+    public async Task RunAsync_BuilderStarts_ClearsTheGateFingerprint()
+    {
+        _runner.Next(Verifier, WritesInRound("verify.md", "# Verify\n\ngaps_found\n"));
+
+        await Drive(NewStation());
+
+        Assert.NotNull(_runner.Calls.First(call => call.Role == Verifier).JobAtStart.GateFingerprint);
+        Assert.Null(_runner.Calls.Where(call => call.Role == Builder).Last().JobAtStart.GateFingerprint);
+    }
+
+    [Fact]
+    public async Task RunAsync_FailingGate_ClearsTheGateFingerprint()
+    {
+        _store.Save(JobInProgress() with { RoutedBuilderModel = "sonnet", Risk = JobRisk.Low, GateFingerprint = "an older fingerprint" });
+        _checksResults.Enqueue(Script(1, stderr: "a check failed"));
+
+        JobRecord job = await Drive(NewStation(rounds: 1));
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Null(job.GateFingerprint);
+    }
+
     [Fact]
     public async Task RunAsync_RunThatLeavesAnOlderFile_CountsAsNoResult()
     {

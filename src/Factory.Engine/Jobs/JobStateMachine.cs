@@ -117,7 +117,7 @@ public sealed class JobStateMachine
             JobMove.FailRound failed when IsActiveAt(job, Station.Spec) => FailSpec(job, failed.Reason),
             JobMove.FailRound failed when IsActive(job) && job.Station is Station.Build or Station.Verify or Station.Review or Station.Deliver => FailRound(job, failed.Reason),
             JobMove.Post when IsActiveAt(job, Station.You) || IsKeptLocalAtYou(job) => Enter(job, Station.Deliver) with { IsDeliveryPending = true, IsKeptLocal = false },
-            JobMove.Feedback when IsActiveAt(job, Station.You) || IsDelivered(job) => Enter(job, Station.Build) with { Round = 1, SpecRounds = 0, AllowedProtectedPaths = [] },
+            JobMove.Feedback when IsActiveAt(job, Station.You) || IsDelivered(job) => Enter(job, Station.Build) with { Round = 1, SpecRounds = 0, AllowedProtectedPaths = [], GateFingerprint = null },
             JobMove.Reject when (IsActiveAt(job, Station.You) || IsKeptLocalAtYou(job)) && job.ChangeUrl is null => job with { IsRejected = true, IsKeptLocal = false, Reason = null },
             JobMove.KeepLocal when IsActiveAt(job, Station.You) => job with { IsKeptLocal = true },
             JobMove.AllowProtectedPaths allowed when (IsActiveAt(job, Station.You) || IsKeptLocalAtYou(job)) && allowed.Paths.Count > 0 => job with { AllowedProtectedPaths = [.. job.AllowedProtectedPaths.Union(allowed.Paths, StringComparer.OrdinalIgnoreCase)], Reason = null },
@@ -146,6 +146,12 @@ public sealed class JobStateMachine
     public static JobRecord RecordDenied(JobRecord job, IEnumerable<string> commands)
     {
         return job with { DeniedCommands = [.. job.DeniedCommands.Union(commands)] };
+    }
+
+    /// <summary>Returns the job with the worktree fingerprint that later checks compare with. Null clears it. A fingerprint changes no station, so this is no move.</summary>
+    public static JobRecord RecordGateFingerprint(JobRecord job, string? fingerprint)
+    {
+        return job with { GateFingerprint = fingerprint };
     }
 
     /// <summary>Returns the model for the job's current round: a job routed to the step-up's first model steps up to its second after two failed builder rounds in this budget. Rounds the spec writer used do not count.</summary>
@@ -196,7 +202,7 @@ public sealed class JobStateMachine
 
     private static JobRecord Restart(JobRecord job)
     {
-        return job with { Station = Station.Queue, IsRejected = false, WorktreeFolder = null, TargetBranch = null, DeniedCommands = [], AllowedProtectedPaths = [], Round = 0, SpecRounds = 0, RoutedBuilderModel = null, Risk = null, ChangeUrl = null, ChangeNextStep = null, Reason = null };
+        return job with { Station = Station.Queue, IsRejected = false, WorktreeFolder = null, TargetBranch = null, DeniedCommands = [], AllowedProtectedPaths = [], GateFingerprint = null, Round = 0, SpecRounds = 0, RoutedBuilderModel = null, Risk = null, ChangeUrl = null, ChangeNextStep = null, Reason = null };
     }
 
     private static bool IsActive(JobRecord job)
@@ -228,6 +234,6 @@ public sealed class JobStateMachine
             or (ParkReason.Question, Station.Spec or Station.Build)
             or (ParkReason.Command, Station.Build)
             or (ParkReason.UsageLimit, Station.Spec or Station.Build or Station.Verify or Station.Review)
-            or (ParkReason.Environment, Station.Queue or Station.Spec or Station.Build or Station.Verify or Station.Deliver);
+            or (ParkReason.Environment, Station.Queue or Station.Spec or Station.Build or Station.Verify or Station.Review or Station.Deliver);
     }
 }

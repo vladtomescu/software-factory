@@ -141,7 +141,8 @@ public static class BoardApi
 
         api.MapPost("/tickets/start", StartTicket);
         api.MapPost("/jobs/{id}/start", StartPendingTicket);
-        api.MapPost("/jobs/{id}/post", (string id, FactoryHost factory) => Act(factory, id, job => factory.Delivery.Post(job.Id)));
+        api.MapPost("/jobs/{id}/post", (string id, FactoryHost factory, IHostApplicationLifetime lifetime) =>
+            ActAsync(factory, id, job => factory.Delivery.PostAsync(job.Id, lifetime.ApplicationStopping)));
         api.MapPost("/jobs/{id}/feedback", Feedback).WithMetadata(new RequestSizeLimitAttribute(MaxFeedbackBodyBytes));
         api.MapPost("/jobs/{id}/answer", (string id, TextRequest? body, FactoryHost factory) => string.IsNullOrWhiteSpace(body?.Text)
             ? Results.BadRequest(new ErrorBody("An answer needs text."))
