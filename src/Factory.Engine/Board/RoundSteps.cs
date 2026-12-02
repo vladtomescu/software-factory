@@ -22,7 +22,7 @@ public sealed record JobRound(int Number, IReadOnlyList<RoundStep> Steps);
 /// <summary>The rounds of one pass. The first pass ends at his first Feedback, and the last pass is the current one.</summary>
 public sealed record JobPass(IReadOnlyList<JobRound> Rounds);
 
-/// <summary>Reads each round's steps from its files: <c>gate.md</c>, <c>verify.md</c>, the review files and <c>fail-reason.md</c>. The steps the current round has not written yet take their state from the job's station. A round with no step file is left out, because the spec writer or the builder ended it.</summary>
+/// <summary>Reads each round's steps from its files: <c>gate.md</c>, <c>verify.md</c>, the review files, <c>security-trigger.md</c> and <c>fail-reason.md</c>. The steps the current round has not written yet take their state from the job's station. A round with no step file is left out, because the spec writer or the builder ended it.</summary>
 public static class RoundSteps
 {
     public const string GateStep = "gate";
@@ -77,13 +77,13 @@ public static class RoundSteps
         return new JobPass(rounds);
     }
 
-    /// <summary>The steps run in order, and a failed step ends the row. The reviewers run together, so both show. A step without a file runs or waits in the live round, fails in a failed round, and is left out otherwise.</summary>
+    /// <summary>The steps run in order, and a failed step ends the row. The reviewers run together, so both show. A step without a file runs or waits in the live round, fails in a failed round, and is left out otherwise. The security step shows when the spec flags it or the round holds the engine's security trigger file.</summary>
     private static List<RoundStep> ReadRound(string roundFolder, string relative, LiveRound? live)
     {
         bool failed = File.Exists(Path.Combine(roundFolder, StationRunner.FailReasonFileName));
         List<Found> found = [ReadGate(roundFolder), ReadVerify(roundFolder), ReadReview(roundFolder, ModelRouter.CodeReviewFileName, CodeStep)];
         Found security = ReadReview(roundFolder, ModelRouter.SecurityReviewFileName, SecurityStep);
-        if (security.State is not null || live?.HasSecurity == true)
+        if (security.State is not null || live?.HasSecurity == true || File.Exists(Path.Combine(roundFolder, StationRunner.SecurityTriggerFileName)))
         {
             found.Add(security);
         }
@@ -208,7 +208,7 @@ public static class RoundSteps
                 return null;
             }
 
-            // As the station runner decides: a job without a spec fails closed and gets the security review.
+            // As the station runner decides from the spec: a job without a spec fails closed and gets the security review. The trigger file covers a review that the paths ask for.
             string specFile = Path.Combine(jobFolder, StationRunner.SpecFileName);
             bool security = !File.Exists(specFile) || AgentOutcome.ParseSpec(JobFactsReader.ReadText(specFile)).Security;
 

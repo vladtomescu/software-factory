@@ -74,6 +74,7 @@ public sealed class StationRunner
     public const string DeliveryFileName = "delivery.json";
     public const string QuestionsFileName = "questions.md";
     public const string RunsFileName = "runs.jsonl";
+    public const string SecurityTriggerFileName = "security-trigger.md";
     public const string SummaryWriterRole = "summary-writer";
 
     /// <summary>The fields of <c>delivery.json</c>, which the client's deliver script reads.</summary>
@@ -373,8 +374,8 @@ public sealed class StationRunner
     /// <summary>Starts every reviewer at once and waits for all of them. A pause wins over a verdict, because a later run repeats the whole review and costs no round. A reviewer that failed or wrote no verdict runs once more, unless a review asks for changes. After the last runs the engine compares the worktree with the gate's fingerprint once.</summary>
     private async Task<JobRecord> RunReviewAsync(JobRecord job, CancellationToken cancellationToken)
     {
-        IReadOnlyList<ReviewerAssignment> reviewers = _router.Reviewers(job.Risk, HasSecuritySurface(job));
         string roundFolder = RoundFolder(job);
+        IReadOnlyList<ReviewerAssignment> reviewers = _router.Reviewers(job.Risk, await NeedsSecurityReviewAsync(job, roundFolder, cancellationToken));
         Task<AgentRun>[] runs = reviewers.Select(reviewer => ExecuteAgentAsync(job, reviewer.Role, reviewer.Model, Path.Combine(roundFolder, reviewer.FileName), cancellationToken)).ToArray();
         AgentRun[] finished = await Task.WhenAll(runs);
 
@@ -456,6 +457,34 @@ public sealed class StationRunner
         }
 
         return Move(summary.Job, new JobMove.ReviewPassed(summary.Problem is null ? null : $"The review passed, but the {SummaryWriterRole} failed twice. {summary.Problem}"));
+    }
+
+    /// <summary>Tells whether the security reviewer runs: the spec flags the security surface, or the diff changes a path of <c>securityPaths</c>. Git that cannot read the diff counts as a hit. A path hit leaves <see cref="SecurityTriggerFileName"/> in the round folder, so the board expects the review.</summary>
+    private async Task<bool> NeedsSecurityReviewAsync(JobRecord job, string roundFolder, CancellationToken cancellationToken)
+    {
+        string triggerFile = Path.Combine(roundFolder, SecurityTriggerFileName);
+        File.Delete(triggerFile);
+        if (HasSecuritySurface(job))
+        {
+            return true;
+        }
+
+        if (_config.SecurityPaths.Count == 0 || job.WorktreeFolder is null || job.TargetBranch is null)
+        {
+            return false;
+        }
+
+        ChangedPathsResult changed = await ChangedPaths.ReadAsync(job.WorktreeFolder, job.TargetBranch, cancellationToken);
+        string[] hits = changed.Paths.Where(path => ChangedPaths.MatchesAny(path, _config.SecurityPaths)).ToArray();
+        if (changed.Error is null && hits.Length == 0)
+        {
+            return false;
+        }
+
+        string reason = changed.Error is null ? $"The diff changes security paths: {string.Join(", ", hits)}." : $"The engine could not read the job's diff: {changed.Error}";
+        File.WriteAllText(triggerFile, $"# Security review\n\n## Summary\n- {reason}\n", new UTF8Encoding(false));
+
+        return true;
     }
 
     private bool HasSecuritySurface(JobRecord job)
@@ -785,7 +814,7 @@ public sealed class StationRunner
 /// <summary>The paths a job changes, or why git could not tell.</summary>
 public sealed record ChangedPathsResult(IReadOnlyList<string> Paths, string? Error);
 
-/// <summary>Reads which paths a job's branch changes, and matches them with the client's protected list.</summary>
+/// <summary>Reads which paths a job's branch changes, and matches them with a client's path list: the protected or the security paths.</summary>
 public static class ChangedPaths
 {
     private const string MergeHead = "MERGE_HEAD";
@@ -851,13 +880,13 @@ public static class ChangedPaths
         return output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
     }
 
-    /// <summary>Tells whether a repo-relative path is protected. An entry that ends with a slash is a folder from the repo root, an entry with a slash inside is one exact path, and a plain name matches that file or folder name at any depth. A plain name may hold <c>*</c> for any characters, so <c>*.pem</c> matches every such file. Case does not count.</summary>
-    public static bool IsProtected(string path, IEnumerable<string> protectedPaths)
+    /// <summary>Tells whether a repo-relative path matches an entry of a path list. An entry that ends with a slash is a folder from the repo root, an entry with a slash inside is one exact path, and a plain name matches that file or folder name at any depth. A plain name may hold <c>*</c> for any characters, so <c>*.pem</c> matches every such file. Case does not count.</summary>
+    public static bool MatchesAny(string path, IEnumerable<string> entries)
     {
         string normalized = path.Replace('\\', '/');
         string[] segments = normalized.Split('/');
 
-        return protectedPaths.Any(entry =>
+        return entries.Any(entry =>
         {
             string name = entry.Replace('\\', '/');
             name = name.StartsWith("./", StringComparison.Ordinal) ? name[2..] : name;
@@ -877,6 +906,6 @@ public static class ChangedPaths
     {
         HashSet<string> allowed = new(allowedPaths.Select(path => path.Replace('\\', '/')), StringComparer.OrdinalIgnoreCase);
 
-        return changedPaths.Where(path => IsProtected(path, protectedPaths) && !allowed.Contains(path.Replace('\\', '/'))).ToList();
+        return changedPaths.Where(path => MatchesAny(path, protectedPaths) && !allowed.Contains(path.Replace('\\', '/'))).ToList();
     }
 }

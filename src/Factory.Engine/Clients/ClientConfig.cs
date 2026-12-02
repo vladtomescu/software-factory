@@ -77,6 +77,7 @@ public sealed partial record ClientConfig
     private const string RunnerField = "runner";
     private const string StepUpField = "stepUp";
     private const string PricesField = "prices";
+    private const string SecurityPathsField = "securityPaths";
     private const char ProjectNumberSeparator = '#';
     private const char ProjectPathSeparator = '/';
 
@@ -157,6 +158,9 @@ public sealed partial record ClientConfig
     public IReadOnlyList<string> DenyRules { get; init; } = [];
 
     public IReadOnlyList<string> ProtectedPaths { get; init; } = [];
+
+    /// <summary>Path patterns with the syntax of <see cref="ProtectedPaths"/>. A job whose diff changes a matching path gets the security review, whatever its spec says. Optional in <c>client.json</c>.</summary>
+    public IReadOnlyList<string> SecurityPaths { get; init; } = [];
 
     /// <summary>Target branch per repo.</summary>
     public IReadOnlyDictionary<string, string> RepoTargets { get; init; } = new Dictionary<string, string>();
@@ -321,6 +325,7 @@ public sealed partial record ClientConfig
         ValidateRunner(root);
         ValidateStepUp(root);
         ValidatePrices(root);
+        ValidateSecurityPaths(root);
         RequireTextWhenPresent(root, BoardTitleField);
         RequireTextWhenPresent(root, MergeScriptField);
         RequireTextWhenPresent(root, ReleaseScriptField);
@@ -579,6 +584,14 @@ public sealed partial record ClientConfig
                     throw new ClientConfigException($"Client config field '{PricesField}.{model}.{field}' must be a number of USD per million tokens, 0 or above.");
                 }
             }
+        }
+    }
+
+    private static void ValidateSecurityPaths(JsonObject root)
+    {
+        if (root.ContainsKey(SecurityPathsField) && !(root[SecurityPathsField] is JsonArray paths && paths.All(path => path is JsonValue value && value.TryGetValue(out string? _))))
+        {
+            throw new ClientConfigException($"Client config field '{SecurityPathsField}' must be an array of path patterns.");
         }
     }
 

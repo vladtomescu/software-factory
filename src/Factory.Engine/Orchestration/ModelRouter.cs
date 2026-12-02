@@ -37,7 +37,7 @@ public sealed class ModelRouter(ClientConfig config)
         return model.For(risk ?? UnratedRisk);
     }
 
-    /// <summary>The reviewers of a round. The code reviewer always runs, and the security reviewer runs on the security surface. The security reviewer is the last one.</summary>
+    /// <summary>The reviewers of a round. The code reviewer always runs, and the security reviewer runs when the job needs a security review. The security reviewer is the last one.</summary>
     public IReadOnlyList<ReviewerAssignment> Reviewers(JobRisk? risk, bool securitySurface)
     {
         List<ReviewerAssignment> reviewers = [new(CodeReviewerRole, ModelFor(CodeReviewerRole, risk), CodeReviewFileName)];

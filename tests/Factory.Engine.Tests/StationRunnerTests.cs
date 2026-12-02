@@ -152,7 +152,7 @@ public sealed class StationRunnerTests : IDisposable
         _store.SaveTicket(JobId, "Please do this. " + TicketMarker);
     }
 
-    private ClientConfig Config(int rounds = 3)
+    private ClientConfig Config(int rounds = 3, IReadOnlyList<string>? securityPaths = null)
     {
         Dictionary<string, RoleModel> models = ClientConfig.RequiredRoles.ToDictionary(role => role, _ => new RoleModel("sonnet", "sonnet", "opus"));
 
@@ -168,14 +168,15 @@ public sealed class StationRunnerTests : IDisposable
             AllowLists = ClientConfig.RequiredRoles.ToDictionary(role => role, role => new[] { "Read", $"Write({{jobFolder}}/{role}.md)" }),
             DenyRules = ["Read(//x/secrets/**)"],
             ProtectedPaths = [ProtectedFile, "locked/"],
+            SecurityPaths = securityPaths ?? [],
             RepoTargets = new Dictionary<string, string>(),
             DisplayNames = new DisplayNames("ticket", "change"),
         };
     }
 
-    private StationRunner NewStation(int rounds = 3)
+    private StationRunner NewStation(int rounds = 3, IReadOnlyList<string>? securityPaths = null)
     {
-        return new StationRunner(Config(rounds), _store, new JobStateMachine(rounds), _runner, FakePrepare, FakeChecks, _commonAgents);
+        return new StationRunner(Config(rounds, securityPaths), _store, new JobStateMachine(rounds), _runner, FakePrepare, FakeChecks, _commonAgents);
     }
 
     private static ScriptResult Script(int exitCode, string stdout = "", string stderr = "")
@@ -603,9 +604,9 @@ public sealed class StationRunnerTests : IDisposable
     [InlineData("keys/data.xml", "keys", true)]
     [InlineData("src/app/monkeys/data.xml", "keys", false)]
     [InlineData("build/x.pem", "build/*.pem", false)]
-    public void IsProtected_Entry_MatchesItsKindOfPath(string path, string entry, bool expected)
+    public void MatchesAny_Entry_MatchesItsKindOfPath(string path, string entry, bool expected)
     {
-        Assert.Equal(expected, ChangedPaths.IsProtected(path, [entry]));
+        Assert.Equal(expected, ChangedPaths.MatchesAny(path, [entry]));
     }
 
     [Fact]
@@ -864,6 +865,98 @@ public sealed class StationRunnerTests : IDisposable
 
         Assert.Equal(Station.You, job.Station);
         Assert.Contains(SecurityReviewer, _runner.Roles);
+    }
+
+    /// <summary>The spec flags no security. The builder writes the path, and the reviewer runs only when a security path matches it. A new file counts, with or without a commit.</summary>
+    [Theory]
+    [InlineData("db/schema.sql", "db/", false, true)]
+    [InlineData("db/schema.sql", "db/", true, true)]
+    [InlineData("src/Auth/Login.cs", "Auth", false, true)]
+    [InlineData("deploy/site.pem", "*.pem", true, true)]
+    [InlineData("src/db/schema.sql", "db/", false, false)]
+    [InlineData("src/ui/page.cs", "db/", false, false)]
+    [InlineData("site.pem.txt", "*.pem", false, false)]
+    public async Task RunAsync_SpecWithoutSecurity_RunsTheSecurityReviewerOnlyWhenTheDiffChangesASecurityPath(string changedPath, string securityPath, bool commit, bool expected)
+    {
+        _runner.Next(Builder, (runner, request) =>
+        {
+            string file = Path.Combine(_worktree, changedPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, "changed\n");
+            if (commit)
+            {
+                Git("add", "-A");
+                Commit("the builder's commit");
+            }
+
+            runner.Write(request, "build.md", "READY\n");
+
+            return Task.FromResult(FakeRunner.Ok());
+        });
+
+        JobRecord job = await Drive(NewStation(securityPaths: [securityPath]));
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal(expected, _runner.Roles.Contains(SecurityReviewer));
+        Assert.Equal(expected, File.Exists(RoundFile(1, StationRunner.SecurityTriggerFileName)));
+    }
+
+    [Fact]
+    public async Task RunAsync_SpecWithSecurityAndASecurityPathList_RunsTheSecurityReviewerWithoutATriggerFile()
+    {
+        _runner.Next(SpecWriter, Writes("spec.md", SecuritySpec));
+
+        JobRecord job = await Drive(NewStation(securityPaths: ["db/"]));
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Contains(SecurityReviewer, _runner.Roles);
+        Assert.False(File.Exists(RoundFile(1, StationRunner.SecurityTriggerFileName)));
+    }
+
+    /// <summary>The target branch does not exist, so git cannot read the diff. Only a job with a security path list needs that diff, so only it fails closed.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RunAsync_GitCannotReadTheDiff_RunsTheSecurityReviewerOnlyWithASecurityPathList(bool listed)
+    {
+        StartAtReview(ReadySpec, "no-such-branch");
+
+        JobRecord job = await Drive(NewStation(securityPaths: listed ? ["db/"] : []));
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal(listed, _runner.Roles.Contains(SecurityReviewer));
+        Assert.Equal(listed, File.Exists(RoundFile(1, StationRunner.SecurityTriggerFileName)));
+    }
+
+    [Fact]
+    public async Task RunAsync_ReviewWithoutATargetBranch_KeepsTheSpecsAnswer()
+    {
+        StartAtReview(ReadySpec, targetBranch: null);
+
+        JobRecord job = await Drive(NewStation(securityPaths: ["db/"]));
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.DoesNotContain(SecurityReviewer, _runner.Roles);
+    }
+
+    [Fact]
+    public async Task RunAsync_ReviewRunAgainWithoutASecurityPathHit_RemovesTheOldTriggerFile()
+    {
+        StartAtReview(ReadySpec, "main");
+        Directory.CreateDirectory(Path.GetDirectoryName(RoundFile(1, StationRunner.SecurityTriggerFileName))!);
+        File.WriteAllText(RoundFile(1, StationRunner.SecurityTriggerFileName), "left by an earlier pass\n");
+
+        await Drive(NewStation(securityPaths: ["db/"]));
+
+        Assert.DoesNotContain(SecurityReviewer, _runner.Roles);
+        Assert.False(File.Exists(RoundFile(1, StationRunner.SecurityTriggerFileName)));
+    }
+
+    /// <summary>Puts the job at Review in round 1 with a spec, as a restart or a try again finds it.</summary>
+    private void StartAtReview(string spec, string? targetBranch)
+    {
+        File.WriteAllText(Path.Combine(JobFolder, "spec.md"), spec);
+        _store.Save(Saved with { Station = Station.Review, Round = 1, Risk = JobRisk.Low, WorktreeFolder = _worktree, TargetBranch = targetBranch });
     }
 
     [Fact]

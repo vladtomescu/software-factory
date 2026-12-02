@@ -139,6 +139,35 @@ public sealed class ClientScriptsTests : IDisposable
     }
 
     [Fact]
+    public void Load_NoSecurityPaths_DefaultsToEmpty()
+    {
+        Assert.Empty(ClientConfig.Load(_clientFolder).SecurityPaths);
+    }
+
+    [Fact]
+    public void Load_SecurityPaths_ReadsThePatterns()
+    {
+        EditConfig(root => root["securityPaths"] = new JsonArray("db/", "*.sql"));
+
+        Assert.Equal(["db/", "*.sql"], ClientConfig.Load(_clientFolder).SecurityPaths);
+    }
+
+    [Theory]
+    [InlineData("\"db/\"")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("[1]")]
+    [InlineData("[null]")]
+    public void Load_SecurityPathsNotAListOfText_NamesTheField(string value)
+    {
+        EditConfig(root => root["securityPaths"] = JsonNode.Parse(value));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'securityPaths'", ex.Message);
+    }
+
+    [Fact]
     public void Load_RoleRunFiles_ResolvesThemInTheClientFolder()
     {
         File.WriteAllText(Path.Combine(_clientFolder, "verifier.mcp.json"), "{}");

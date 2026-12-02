@@ -1,5 +1,6 @@
 using Factory.Engine.Board;
 using Factory.Engine.Jobs;
+using Factory.Engine.Orchestration;
 using Xunit;
 
 namespace Factory.Engine.Tests;
@@ -128,6 +129,48 @@ public sealed class RoundStepsTests : IDisposable
         JobRound round = Assert.Single(Assert.Single(RoundSteps.Read(_folder, Job(Station.Review, round: 1))).Rounds);
 
         Assert.Equal([("gate", StepState.Passed, null), ("verify", StepState.Passed, null), ("code", StepState.Passed, null), ("sec", StepState.Running, null)], Chips(round));
+    }
+
+    [Fact]
+    public void Read_AtReviewWithAPathTriggeredSecurityReview_RunsItWithoutAFile()
+    {
+        Write("spec.md", NoSecuritySpec);
+        Write("round-1/gate.md", GatePassed);
+        Write("round-1/verify.md", "passed\n");
+        Write("round-1/review-code.md", "VERDICT: PASS\n");
+        Write("round-1/" + StationRunner.SecurityTriggerFileName, "The diff changes a security path.\n");
+
+        JobRound round = Assert.Single(Assert.Single(RoundSteps.Read(_folder, Job(Station.Review, round: 1))).Rounds);
+
+        Assert.Equal([("gate", StepState.Passed, null), ("verify", StepState.Passed, null), ("code", StepState.Passed, null), ("sec", StepState.Running, null)], Chips(round));
+    }
+
+    [Fact]
+    public void Read_AtVerifyWithAPathTriggeredSecurityReview_WaitsForIt()
+    {
+        Write("spec.md", NoSecuritySpec);
+        Write("round-1/gate.md", GatePassed);
+        Write("round-1/verify.md", "half written");
+        Write("round-1/" + StationRunner.SecurityTriggerFileName, "The diff changes a security path.\n");
+
+        JobRound round = Assert.Single(Assert.Single(RoundSteps.Read(_folder, Job(Station.Verify, round: 1))).Rounds);
+
+        Assert.Equal([("gate", StepState.Passed, null), ("verify", StepState.Running, null), ("code", StepState.Waiting, null), ("sec", StepState.Waiting, null)], Chips(round));
+    }
+
+    [Fact]
+    public void Read_FailedRoundWhosePathTriggeredSecurityReviewLeftNoFile_FailsItWithNoResult()
+    {
+        Write("spec.md", NoSecuritySpec);
+        Write("round-1/gate.md", GatePassed);
+        Write("round-1/verify.md", "passed\n");
+        Write("round-1/review-code.md", "VERDICT: PASS\n");
+        Write("round-1/" + StationRunner.SecurityTriggerFileName, "The diff changes a security path.\n");
+        Write("round-1/fail-reason.md", FailReason);
+
+        JobRound round = Assert.Single(Assert.Single(RoundSteps.Read(_folder, Job(Station.You, round: 1))).Rounds);
+
+        Assert.Equal([("gate", StepState.Passed, null), ("verify", StepState.Passed, null), ("code", StepState.Passed, null), ("sec", StepState.Failed, "no result")], Chips(round));
     }
 
     [Fact]

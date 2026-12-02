@@ -72,6 +72,7 @@ Optional fields:
 - `runner`: the CLI that runs the agents: `claude` (the default), `codex` or `opencode`. Any other value stops the engine at load.
 - `stepUp`: `{ "from", "to" }`, the builder's two model names. After two failed rounds the builder moves from `from` to `to`. The default is `sonnet` to `opus`, so a Codex or OpenCode client names its own models.
 - `prices`: a model name to `{ "input", "cachedInput", "output" }`, in USD per million tokens. The engine uses it only for a reply that holds tokens and no cost. Codex gives no cost, so a Codex client needs it. OpenCode and Claude give a cost.
+- `securityPaths`: path patterns with the syntax of `protectedPaths`. The security reviewer runs when the spec flags security or the job's diff changes a matching path. It also runs when git cannot read the diff. A path hit writes `security-trigger.md` into the round folder, and the board reads it. The default is an empty list.
 
 ## Runners
 
