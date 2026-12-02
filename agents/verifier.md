@@ -69,6 +69,10 @@ Each unverified criterion, with the reason and any exact command it needs. Write
 passed
 ```
 
+- Write one entry for each acceptance criterion of the spec. Keep the spec's order and numbering.
+- End each entry line with its status. Put a note in brackets after the status, or on the Did and Saw lines.
+- The engine checks the entries against the spec and your verdict. A mismatch costs a second run, and then a round.
+
 ## Result
 
 The last line of `verify.md` is exactly one of these words, with nothing else on that line:

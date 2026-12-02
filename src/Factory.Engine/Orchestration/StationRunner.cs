@@ -320,11 +320,14 @@ public sealed class StationRunner
         string role = ModelRouter.VerifierRole;
         string model = _router.ModelFor(role, job.Risk);
         string outputFile = Path.Combine(RoundFolder(job), VerifyFileName);
+        string specFile = Path.Combine(_store.GetJobFolder(job.Id), SpecFileName);
+        string spec = File.Exists(specFile) ? await File.ReadAllTextAsync(specFile, cancellationToken) : string.Empty;
         (job, RunResult result, string output) = await RunAgentAsync(job, role, model, outputFile, cancellationToken);
 
         // The builder cannot fix a verifier problem, so the verifier runs once more before it costs a round.
+        // A file whose entries do not match the spec or the verdict counts as a file with no verdict.
         // The engine deletes the first run's file, so the board shows the second run as running.
-        if (!result.PausesJob && (result.Outcome != RunOutcome.Succeeded || AgentOutcome.ParseVerify(output) == VerifyVerdict.Missing))
+        if (!result.PausesJob && (result.Outcome != RunOutcome.Succeeded || AgentOutcome.ParseVerify(output) == VerifyVerdict.Missing || AgentOutcome.FindVerifyMismatch(output, spec) is not null))
         {
             File.Delete(outputFile);
             (job, result, output) = await RunAgentAsync(job, role, model, outputFile, cancellationToken);
@@ -336,6 +339,11 @@ public sealed class StationRunner
         }
 
         string verifyFile = $"{RoundFolderName(job.Round)}/{VerifyFileName}";
+        string? mismatch = AgentOutcome.FindVerifyMismatch(output, spec);
+        if (mismatch is not null)
+        {
+            return await FailRoundAsync(job, FailedTwice(role, $"{mismatch} See {verifyFile}."), cancellationToken);
+        }
 
         return AgentOutcome.ParseVerify(output) switch
         {

@@ -10,6 +10,7 @@ A local engine that turns tickets into reviewed code changes with headless Claud
 - A job may loop for up to the configured number of rounds. After that it comes to a person.
 - A summary writer that fails after a passed review runs once more. It costs no round, and a second failure sends the job to a person with the reason.
 - A verifier or reviewer that fails or writes no verdict runs once more. Only a second failure costs a round. A review that asks for changes starts no second run.
+- The engine checks `verify.md` against the spec. It needs an entry for each acceptance criterion, and a verdict that fits each status. A mismatch counts as no verdict.
 - A person approves on the board. One approval allows one commit, one push and one change.
 - The board shows state, diffs, questions and panels. A person merges only through the Merge button or by hand.
 - The builder answers each feedback under `## Answers` in `build.md`. The board shows each feedback with its answer at the top of the job page.

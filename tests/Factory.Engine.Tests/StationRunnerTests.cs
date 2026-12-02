@@ -24,6 +24,8 @@ public sealed class StationRunnerTests : IDisposable
     private const string ProtectedFile = "protected.props";
     private const string ReadySpec = "# Title\n\n## Rating\nRISK: low\nSURFACES: none\n\nREADY\n";
     private const string SecuritySpec = "# Title\n\n## Rating\nRISK: high\nSURFACES: ui, security\n\nREADY\n";
+    private const string CriteriaSpec = "# Title\n\n## Rating\nRISK: low\nSURFACES: none\n\n## Acceptance criteria\n1. The list shows.\n2. Save keeps the value.\n\nREADY\n";
+    private const string ProvenVerify = "# Verify\n\n## Criteria\n1. The list shows: proven\n2. Save keeps the value: proven\n\npassed\n";
 
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(60);
 
@@ -670,6 +672,48 @@ public sealed class StationRunnerTests : IDisposable
         string reason = _runner.Calls.Where(call => call.Role == Builder).Last().JobAtStart.Reason!;
         Assert.Contains("The verifier failed twice.", reason);
         Assert.Contains(failedRun ? "it crashed" : "round-1/verify.md", reason);
+    }
+
+    /// <summary>The first file lists too few entries, or holds an entry that its verdict forbids.</summary>
+    [Theory]
+    [InlineData("1. The list shows: proven\n")]
+    [InlineData("1. The list shows: proven\n2. Save keeps the value: unverified\n")]
+    public async Task RunAsync_VerifyMismatchOnce_RunsItAgainAndKeepsTheRound(string criteria)
+    {
+        _runner.Next(SpecWriter, Writes("spec.md", CriteriaSpec));
+        _runner.Next(Verifier, WritesInRound("verify.md", $"# Verify\n\n## Criteria\n{criteria}\npassed\n"));
+        _runner.Next(Verifier, WritesInRound("verify.md", ProvenVerify));
+
+        JobRecord job = await Drive(NewStation());
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal(1, job.Round);
+        Assert.Null(job.Reason);
+        Assert.Equal([SpecWriter, Builder, Verifier, Verifier, CodeReviewer, SummaryWriter], _runner.Roles);
+    }
+
+    [Theory]
+    [InlineData("1. The list shows: proven\n", "too few entries: 1")]
+    [InlineData("1. The list shows: proven\n2. Save keeps the value: failed\n", "Entry 2 says failed")]
+    public async Task RunAsync_VerifyMismatchTwice_ReturnsToBuildWithTheMismatch(string criteria, string expected)
+    {
+        _runner.Next(SpecWriter, Writes("spec.md", CriteriaSpec));
+        for (int run = 0; run < 2; run++)
+        {
+            _runner.Next(Verifier, WritesInRound("verify.md", $"# Verify\n\n## Criteria\n{criteria}\npassed\n"));
+        }
+
+        _runner.Next(Verifier, WritesInRound("verify.md", ProvenVerify));
+
+        JobRecord job = await Drive(NewStation());
+
+        Assert.Equal([SpecWriter, Builder, Verifier, Verifier, Builder, Verifier, CodeReviewer, SummaryWriter], _runner.Roles);
+        Assert.Equal(2, job.Round);
+        string reason = _runner.Calls.Where(call => call.Role == Builder).Last().JobAtStart.Reason!;
+        Assert.Contains("The verifier failed twice.", reason);
+        Assert.Contains(expected, reason);
+        Assert.Contains("round-1/verify.md", reason);
+        Assert.Contains(expected, File.ReadAllText(RoundFile(1, StationRunner.FailReasonFileName)));
     }
 
     [Fact]
