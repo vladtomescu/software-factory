@@ -5,7 +5,7 @@ using Factory.Engine.Processes;
 namespace Factory.Engine.Runs;
 
 /// <summary>The only class that starts Claude, so a change in how Claude is billed or started touches one place.</summary>
-/// <remarks>The argument order follows the engine combination probe. The prompt comes right after <c>-p</c>, because <c>--add-dir</c>, <c>--allowedTools</c> and <c>--disallowedTools</c> are variadic and swallow a trailing prompt; all three use the <c>=</c> form with one value. The role text travels through <c>--append-system-prompt-file</c>, so its length cannot break the command line. The child gets no <c>CLAUDE*</c> or <c>ANTHROPIC*</c> variable, so it uses the stored login, and its stdin is closed.</remarks>
+/// <remarks>The argument order follows the engine combination probe. The prompt comes right after <c>-p</c>, because <c>--add-dir</c>, <c>--allowedTools</c> and <c>--disallowedTools</c> are variadic and swallow a trailing prompt; all three use the <c>=</c> form with one value. The role text travels through <c>--append-system-prompt-file</c>, so its length cannot break the command line. Claude starts in the client root, so the runner appends the worktree's rules text to the role text. The child gets no <c>CLAUDE*</c> or <c>ANTHROPIC*</c> variable, so it uses the stored login, and its stdin is closed.</remarks>
 public sealed class ClaudeRunner : IAgentRunner
 {
     /// <summary>The runner's name in <c>client.json</c> and in its tool note file name.</summary>
@@ -39,7 +39,7 @@ public sealed class ClaudeRunner : IAgentRunner
         try
         {
             Directory.CreateDirectory(request.JobFolder);
-            File.WriteAllText(promptFile, RolePrompt.Compose(request, _toolNoteFile), new UTF8Encoding(false));
+            File.WriteAllText(promptFile, RolePrompt.AppendProjectRules(RolePrompt.Compose(request, _toolNoteFile), request.WorktreeFolder), new UTF8Encoding(false));
             WriteResolvedCopy(request.McpConfigFile, mcpConfigFile, request);
             WriteResolvedCopy(request.SettingsFile, settingsFile, request);
         }

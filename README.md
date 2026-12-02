@@ -84,6 +84,10 @@ The common role prompts hold markers like `{tools:shell}`. The file `agents\tool
 - `image`: how the agent opens an image path from feedback.
 - `edit`: how the agent changes files.
 
+### Project rules
+
+Claude starts in the client root, so it never loads the worktree's rules file by itself. The Claude runner appends the text of the worktree's `AGENTS.md` to the role prompt. It takes `CLAUDE.md` when `AGENTS.md` is missing or empty. Codex and OpenCode load `AGENTS.md` themselves.
+
 ### What each runner refuses
 
 - Claude: a `Write(path)` deny rule, at load and before each start. Claude never matches it, so use `Edit(path)`. The runner turns a `Write` allow rule into an `Edit` rule. It takes MCP and settings files.

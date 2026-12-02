@@ -7,6 +7,9 @@ namespace Factory.Engine.Runs;
 public static partial class RolePrompt
 {
     private const string PartHeading = "## ";
+    private const string ProjectRulesHeading = "## Project rules";
+
+    private static readonly string[] ProjectRulesFiles = ["AGENTS.md", "CLAUDE.md"];
 
     /// <summary>Returns the tool note file of a runner, in the <c>agents</c> folder next to the program.</summary>
     public static string DefaultToolNoteFile(string runnerName)
@@ -39,6 +42,25 @@ public static partial class RolePrompt
         return string.IsNullOrWhiteSpace(request.ClientAddition)
             ? common
             : common.TrimEnd() + "\n\n" + request.ClientAddition.Trim();
+    }
+
+    /// <summary>Returns the prompt with the text of the worktree's <c>AGENTS.md</c> under a <c>## Project rules</c> heading, or of <c>CLAUDE.md</c> when <c>AGENTS.md</c> holds no text. Without rules text it returns the prompt unchanged.</summary>
+    /// <exception cref="IOException">A rules file cannot be read.</exception>
+    public static string AppendProjectRules(string prompt, string worktreeFolder)
+    {
+        ArgumentNullException.ThrowIfNull(prompt);
+        ArgumentException.ThrowIfNullOrWhiteSpace(worktreeFolder);
+        foreach (string fileName in ProjectRulesFiles)
+        {
+            string path = Path.Combine(worktreeFolder, fileName);
+            string rules = File.Exists(path) ? File.ReadAllText(path) : string.Empty;
+            if (!string.IsNullOrWhiteSpace(rules))
+            {
+                return $"{prompt.TrimEnd()}\n\n{ProjectRulesHeading}\n\nThe rest of this prompt is the worktree's {fileName}. Follow its rules.\n\n{rules.Trim()}";
+            }
+        }
+
+        return prompt;
     }
 
     /// <summary>Replaces each <c>{tools:&lt;part&gt;}</c> in a prompt with that part of the tool note.</summary>

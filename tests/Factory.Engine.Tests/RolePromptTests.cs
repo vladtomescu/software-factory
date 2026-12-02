@@ -4,9 +4,21 @@ using Xunit;
 
 namespace Factory.Engine.Tests;
 
-public sealed class RolePromptTests
+public sealed class RolePromptTests : IDisposable
 {
     private const string ToolNote = "# Note\n\nIntro text.\n\n## shell\n\nUse the shell tool.\n\n## read\n\nthe read tool\n";
+
+    private readonly string _worktree = Path.Combine(Path.GetTempPath(), "factory-roleprompt-" + Guid.NewGuid().ToString("N"));
+
+    public RolePromptTests()
+    {
+        Directory.CreateDirectory(_worktree);
+    }
+
+    public void Dispose()
+    {
+        Directory.Delete(_worktree, recursive: true);
+    }
 
     private static AgentRunRequest Request(string commonPrompt, string? clientAddition = null)
     {
@@ -53,6 +65,43 @@ public sealed class RolePromptTests
         string prompt = RolePrompt.Compose(Request("Common prompt.\n", "Client text.\n"), Path.Combine(Path.GetTempPath(), "missing-" + Guid.NewGuid().ToString("N") + ".md"));
 
         Assert.Equal("Common prompt.\n\nClient text.", prompt);
+    }
+
+    [Theory]
+    [InlineData("Agents rules.\n", null, "AGENTS.md", "Agents rules.")]
+    [InlineData(null, "Claude rules.\n", "CLAUDE.md", "Claude rules.")]
+    [InlineData("Agents rules.\n", "Claude rules.\n", "AGENTS.md", "Agents rules.")]
+    [InlineData(" \n", "Claude rules.\n", "CLAUDE.md", "Claude rules.")]
+    public void AppendProjectRules_RulesFile_FollowsThePrompt(string? agentsText, string? claudeText, string expectedFile, string expectedRules)
+    {
+        if (agentsText is not null)
+        {
+            File.WriteAllText(Path.Combine(_worktree, "AGENTS.md"), agentsText);
+        }
+
+        if (claudeText is not null)
+        {
+            File.WriteAllText(Path.Combine(_worktree, "CLAUDE.md"), claudeText);
+        }
+
+        string[] lines = RolePrompt.AppendProjectRules("Role prompt.\n", _worktree).Split('\n');
+
+        Assert.Equal(["Role prompt.", string.Empty, "## Project rules", string.Empty, $"The rest of this prompt is the worktree's {expectedFile}. Follow its rules.", string.Empty, expectedRules], lines);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" \r\n\t\n")]
+    public void AppendProjectRules_NoRulesText_ReturnsThePromptUnchanged(string? agentsText)
+    {
+        if (agentsText is not null)
+        {
+            File.WriteAllText(Path.Combine(_worktree, "AGENTS.md"), agentsText);
+        }
+
+        string prompt = RolePrompt.AppendProjectRules("Role prompt.\n", _worktree);
+
+        Assert.Equal("Role prompt.\n", prompt);
     }
 
     [Theory]

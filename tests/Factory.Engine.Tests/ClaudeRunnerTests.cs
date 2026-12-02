@@ -275,6 +275,19 @@ public sealed class ClaudeRunnerTests : IDisposable
 
     [Fact]
     [Trait("Category", "Slow")]
+    public async Task RunAsync_RulesFileInWorktree_FollowsTheClientAdditionInTheFile()
+    {
+        File.WriteAllText(Path.Combine(_worktree, "AGENTS.md"), "Project rule text.\n");
+
+        await CreateRunner().RunAsync(CreateRequest());
+
+        string systemPrompt = ReadCapture().GetProperty("systemPrompt").GetString()!;
+        Assert.StartsWith("Common prompt.\n\nClient addition.\n\n## Project rules\n\n", systemPrompt);
+        Assert.EndsWith("\n\nProject rule text.", systemPrompt);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_PromptOf40000Characters_TravelsThroughTheFileAndLeavesNoFile()
     {
         string longPrompt = new('x', 40_000);
