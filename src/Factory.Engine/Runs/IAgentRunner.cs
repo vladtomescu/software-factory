@@ -9,6 +9,9 @@ public sealed record AgentRunRequest
     /// <summary>The job's worktree. The run gets access to it.</summary>
     public required string WorktreeFolder { get; init; }
 
+    /// <summary>The git reference the job's branch merges into. The Claude runner reads the project rules where the branch left it. Null reads them from the worktree as it stands.</summary>
+    public string? TargetBranch { get; init; }
+
     /// <summary>The job's folder. The role prompt file stays here during the run.</summary>
     public required string JobFolder { get; init; }
 

@@ -296,6 +296,7 @@ public sealed class StationRunnerTests : IDisposable
             Assert.Equal("prompt of " + call.Role, call.Request.CommonPrompt);
             Assert.Equal(_root, call.Request.ClientRoot);
             Assert.Equal(_worktree, call.Request.WorktreeFolder);
+            Assert.Equal("main", call.Request.TargetBranch);
             Assert.Equal(JobFolder, call.Request.JobFolder);
             Assert.Equal(config.AllowLists[call.Role], call.Request.AllowList);
             Assert.Equal(config.DenyRules, call.Request.DenyRules);

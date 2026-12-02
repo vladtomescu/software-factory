@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Factory.Engine.Processes;
 
 namespace Factory.Engine.Runs;
 
@@ -8,6 +9,7 @@ public static partial class RolePrompt
 {
     private const string PartHeading = "## ";
     private const string ProjectRulesHeading = "## Project rules";
+    private const char ByteOrderMark = '\uFEFF';
 
     private static readonly string[] ProjectRulesFiles = ["AGENTS.md", "CLAUDE.md"];
 
@@ -44,23 +46,97 @@ public static partial class RolePrompt
             : common.TrimEnd() + "\n\n" + request.ClientAddition.Trim();
     }
 
-    /// <summary>Returns the prompt with the text of the worktree's <c>AGENTS.md</c> under a <c>## Project rules</c> heading, or of <c>CLAUDE.md</c> when <c>AGENTS.md</c> holds no text. Without rules text it returns the prompt unchanged.</summary>
-    /// <exception cref="IOException">A rules file cannot be read.</exception>
-    public static string AppendProjectRules(string prompt, string worktreeFolder)
+    /// <summary>Returns the prompt with the text of <c>AGENTS.md</c> at the repo root under a <c>## Project rules</c> heading, or of <c>CLAUDE.md</c> when <c>AGENTS.md</c> holds no text. With a target branch it reads both files where the job's branch left the target, so the job's own edits never count. Without one it reads the worktree as it stands.</summary>
+    /// <returns>The prompt, unchanged when there is no rules text or no worktree folder. On a git failure the error says why, and the run must not start.</returns>
+    /// <exception cref="IOException">A rules file in the worktree cannot be read.</exception>
+    public static async Task<(string Prompt, string? Error)> AppendProjectRulesAsync(string prompt, string worktreeFolder, string? targetBranch, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(prompt);
         ArgumentException.ThrowIfNullOrWhiteSpace(worktreeFolder);
+        if (!Directory.Exists(worktreeFolder))
+        {
+            return (prompt, null);
+        }
+
+        (string? fileName, string rules, string? error) = targetBranch is null
+            ? ReadWorktreeRules(worktreeFolder)
+            : await ReadTargetRulesAsync(worktreeFolder, targetBranch, cancellationToken);
+        if (error is not null)
+        {
+            return (prompt, $"Could not read the project rules from the target branch {targetBranch}: {error}");
+        }
+
+        if (fileName is null)
+        {
+            return (prompt, null);
+        }
+
+        string source = targetBranch is null ? $"the worktree's {fileName}" : $"{fileName} from the target branch";
+
+        return ($"{prompt.TrimEnd()}\n\n{ProjectRulesHeading}\n\nThe rest of this prompt is {source}. Follow its rules.\n\n{rules.Trim()}", null);
+    }
+
+    /// <summary>Returns the first rules file in the worktree that holds text, or no file name when none does.</summary>
+    private static (string? FileName, string Rules, string? Error) ReadWorktreeRules(string worktreeFolder)
+    {
         foreach (string fileName in ProjectRulesFiles)
         {
             string path = Path.Combine(worktreeFolder, fileName);
             string rules = File.Exists(path) ? File.ReadAllText(path) : string.Empty;
             if (!string.IsNullOrWhiteSpace(rules))
             {
-                return $"{prompt.TrimEnd()}\n\n{ProjectRulesHeading}\n\nThe rest of this prompt is the worktree's {fileName}. Follow its rules.\n\n{rules.Trim()}";
+                return (fileName, rules, null);
             }
         }
 
-        return prompt;
+        return (null, string.Empty, null);
+    }
+
+    /// <summary>Returns the first rules file that holds text at the merge base of the target and <c>HEAD</c>, or no file name when none does.</summary>
+    private static async Task<(string? FileName, string Rules, string? Error)> ReadTargetRulesAsync(string worktreeFolder, string targetBranch, CancellationToken cancellationToken)
+    {
+        (string mergeBase, string? baseError) = await Git.ReadMergeBaseAsync(worktreeFolder, targetBranch, cancellationToken);
+        if (baseError is not null)
+        {
+            return (null, string.Empty, baseError);
+        }
+
+        foreach (string fileName in ProjectRulesFiles)
+        {
+            (string rules, string? error) = await ReadCommitFileAsync(worktreeFolder, mergeBase, fileName, cancellationToken);
+            if (error is not null)
+            {
+                return (null, string.Empty, error);
+            }
+
+            if (!string.IsNullOrWhiteSpace(rules))
+            {
+                return (fileName, rules, null);
+            }
+        }
+
+        return (null, string.Empty, null);
+    }
+
+    /// <summary>Returns the text of a file at the repo root of a commit. A commit without that file gives empty text and no error.</summary>
+    private static async Task<(string Text, string? Error)> ReadCommitFileAsync(string worktreeFolder, string commit, string fileName, CancellationToken cancellationToken)
+    {
+        (string entry, string? listError) = await Git.RunAsync(worktreeFolder, ["ls-tree", "-z", commit, fileName], cancellationToken);
+        if (listError is not null)
+        {
+            return (string.Empty, listError);
+        }
+
+        // An entry reads "<mode> <type> <object>\t<name>". No entry, or a folder of that name, means no file.
+        if (entry.Split('\t')[0].Split(' ') is not [_, "blob", string blob])
+        {
+            return (string.Empty, null);
+        }
+
+        (string text, string? readError) = await Git.RunAsync(worktreeFolder, ["cat-file", "blob", blob], cancellationToken);
+
+        // File.ReadAllText drops a byte order mark, and git output keeps it.
+        return (text.TrimStart(ByteOrderMark), readError);
     }
 
     /// <summary>Replaces each <c>{tools:&lt;part&gt;}</c> in a prompt with that part of the tool note.</summary>

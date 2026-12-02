@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO.Enumeration;
 using System.Text;
 using System.Text.Json;
@@ -530,6 +529,7 @@ public sealed class StationRunner
         {
             ClientRoot = _config.RootFolder,
             WorktreeFolder = job.WorktreeFolder ?? throw new InvalidOperationException($"Job {job.Id} has no worktree."),
+            TargetBranch = job.TargetBranch,
             JobFolder = _store.GetJobFolder(job.Id),
             CommonPrompt = await File.ReadAllTextAsync(Path.Combine(_commonAgentsFolder, role + ".md"), cancellationToken),
             ClientAddition = File.Exists(clientAdditionFile) ? await File.ReadAllTextAsync(clientAdditionFile, cancellationToken) : null,
@@ -674,7 +674,7 @@ public sealed class StationRunner
 /// <summary>The paths a job changes, or why git could not tell.</summary>
 public sealed record ChangedPathsResult(IReadOnlyList<string> Paths, string? Error);
 
-/// <summary>Reads which paths a job's branch changes, and matches them with the client's protected list. This is the engine's one use of git besides showing the diff.</summary>
+/// <summary>Reads which paths a job's branch changes, and matches them with the client's protected list.</summary>
 public static class ChangedPaths
 {
     private const string MergeHead = "MERGE_HEAD";
@@ -683,7 +683,7 @@ public static class ChangedPaths
     /// <summary>Returns the paths that differ between the point where the branch left its target and the worktree as it stands: commits, uncommitted edits and new files. A target that moved adds nothing, and a rename lists both names. During an open merge, a tracked path counts only when it differs from both sides, so the files the target brings in stay out. A job's committed change that the merge leaves as it is counts again once the merge is finished.</summary>
     public static async Task<ChangedPathsResult> ReadAsync(string worktree, string target, CancellationToken cancellationToken = default)
     {
-        (string mergeHead, string? mergeHeadError) = await RunGitAsync(worktree, ["rev-parse", "--verify", "--quiet", MergeHead], cancellationToken, GitFoundNoRevision);
+        (string mergeHead, string? mergeHeadError) = await Git.RunAsync(worktree, ["rev-parse", "--verify", "--quiet", MergeHead], cancellationToken, GitFoundNoRevision);
         if (mergeHeadError is not null)
         {
             return new ChangedPathsResult([], mergeHeadError);
@@ -697,7 +697,7 @@ public static class ChangedPaths
             return new ChangedPathsResult([], trackedError);
         }
 
-        (string created, string? createdError) = await RunGitAsync(worktree, ["ls-files", "--others", "--exclude-standard", "-z"], cancellationToken);
+        (string created, string? createdError) = await Git.RunAsync(worktree, ["ls-files", "--others", "--exclude-standard", "-z"], cancellationToken);
         if (createdError is not null)
         {
             return new ChangedPathsResult([], createdError);
@@ -710,9 +710,9 @@ public static class ChangedPaths
 
     private static async Task<(IEnumerable<string> Paths, string? Error)> ReadSinceTargetAsync(string worktree, string target, CancellationToken cancellationToken)
     {
-        (string baseOutput, string? baseError) = await RunGitAsync(worktree, ["merge-base", target, "HEAD"], cancellationToken);
+        (string mergeBase, string? baseError) = await Git.ReadMergeBaseAsync(worktree, target, cancellationToken);
 
-        return baseError is not null ? ([], baseError) : await ReadDiffAsync(worktree, baseOutput.Trim(), cancellationToken);
+        return baseError is not null ? ([], baseError) : await ReadDiffAsync(worktree, mergeBase, cancellationToken);
     }
 
     private static async Task<(IEnumerable<string> Paths, string? Error)> ReadOpenMergeAsync(string worktree, CancellationToken cancellationToken)
@@ -730,7 +730,7 @@ public static class ChangedPaths
 
     private static async Task<(IEnumerable<string> Paths, string? Error)> ReadDiffAsync(string worktree, string revision, CancellationToken cancellationToken)
     {
-        (string output, string? error) = await RunGitAsync(worktree, ["diff", "--name-only", "--no-renames", "-z", revision], cancellationToken);
+        (string output, string? error) = await Git.RunAsync(worktree, ["diff", "--name-only", "--no-renames", "-z", revision], cancellationToken);
 
         return (SplitPaths(output), error);
     }
@@ -767,32 +767,5 @@ public static class ChangedPaths
         HashSet<string> allowed = new(allowedPaths.Select(path => path.Replace('\\', '/')), StringComparer.OrdinalIgnoreCase);
 
         return changedPaths.Where(path => IsProtected(path, protectedPaths) && !allowed.Contains(path.Replace('\\', '/'))).ToList();
-    }
-
-    /// <summary>Runs git in the worktree. An exit code above <paramref name="highestGoodExitCode"/> gives an error text.</summary>
-    internal static async Task<(string Output, string? Error)> RunGitAsync(string worktree, string[] arguments, CancellationToken cancellationToken, int highestGoodExitCode = 0)
-    {
-        ProcessStartInfo startInfo = new("git");
-        startInfo.ArgumentList.Add("-C");
-        startInfo.ArgumentList.Add(worktree);
-        foreach (string argument in arguments)
-        {
-            startInfo.ArgumentList.Add(argument);
-        }
-
-        ChildProcessResult result = await ChildProcess.RunAsync(startInfo, killOnClose: true, cancellationToken);
-        if (result.StartFailure is not null)
-        {
-            return (string.Empty, result.StartFailure);
-        }
-
-        if (result.WasKilled)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-        }
-
-        return result.ExitCode >= 0 && result.ExitCode <= highestGoodExitCode
-            ? (Encoding.UTF8.GetString(result.Stdout), null)
-            : (string.Empty, $"git {arguments[0]} exited with code {result.ExitCode}: {Encoding.UTF8.GetString(result.Stderr).Trim()}");
     }
 }

@@ -1178,12 +1178,17 @@ public sealed class BoardApiTests : IClassFixture<BoardWebFactory>
 public sealed class BoardLoopTests
 {
     private const string CaptureVariable = "STUB_CAPTURE";
-    private const string PrepareScript = """
-        #Requires -Version 7
-        param([Parameter(Mandatory)][string]$JobFolder)
-        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-        @{ worktree = $JobFolder; target = 'main' } | ConvertTo-Json -Compress
-        """;
+
+    /// <summary>The worktree is a real repo, because the Claude runner reads the project rules from the target branch.</summary>
+    private static string PrepareScript(string worktree)
+    {
+        return $$"""
+            #Requires -Version 7
+            param([Parameter(Mandatory)][string]$JobFolder)
+            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+            @{ worktree = '{{worktree}}'; target = '{{TestGit.Target}}' } | ConvertTo-Json -Compress
+            """;
+    }
 
     [Fact]
     public async Task Loop_JobGetsAWorktree_StartsTheStub()
@@ -1191,7 +1196,9 @@ public sealed class BoardLoopTests
         string? savedCapture = Environment.GetEnvironmentVariable(CaptureVariable);
         using BoardWebFactory factory = new();
         string capture = Path.Combine(factory.ClientFolder, "stub-capture.json");
-        File.WriteAllText(Path.Combine(factory.ClientFolder, "scripts", "prepare.ps1"), PrepareScript);
+        string worktree = Path.Combine(factory.ClientFolder, "worktree");
+        TestGit.Init(worktree);
+        File.WriteAllText(Path.Combine(factory.ClientFolder, "scripts", "prepare.ps1"), PrepareScript(worktree));
         Environment.SetEnvironmentVariable(CaptureVariable, capture);
         try
         {

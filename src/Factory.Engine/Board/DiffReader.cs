@@ -1,4 +1,5 @@
 using Factory.Engine.Orchestration;
+using Factory.Engine.Processes;
 
 namespace Factory.Engine.Board;
 
@@ -22,19 +23,19 @@ public static class DiffReader
         ArgumentException.ThrowIfNullOrWhiteSpace(worktree);
         ArgumentException.ThrowIfNullOrWhiteSpace(target);
 
-        (string mergeBase, string? baseError) = await ChangedPaths.RunGitAsync(worktree, ["merge-base", target, "HEAD"], cancellationToken);
+        (string mergeBase, string? baseError) = await Git.ReadMergeBaseAsync(worktree, target, cancellationToken);
         if (baseError is not null)
         {
             return Failed(baseError);
         }
 
-        (string text, string? trackedError) = await ChangedPaths.RunGitAsync(worktree, [.. DiffCommand, mergeBase.Trim()], cancellationToken);
+        (string text, string? trackedError) = await Git.RunAsync(worktree, [.. DiffCommand, mergeBase], cancellationToken);
         if (trackedError is not null)
         {
             return Failed(trackedError);
         }
 
-        (string created, string? createdError) = await ChangedPaths.RunGitAsync(worktree, ["ls-files", "--others", "--exclude-standard", "-z"], cancellationToken);
+        (string created, string? createdError) = await Git.RunAsync(worktree, ["ls-files", "--others", "--exclude-standard", "-z"], cancellationToken);
         if (createdError is not null)
         {
             return Failed(createdError);
@@ -54,7 +55,7 @@ public static class DiffReader
                 continue;
             }
 
-            (string added, string? addedError) = await ChangedPaths.RunGitAsync(worktree, [.. DiffCommand, "--no-index", "--", NoFile, path], cancellationToken, GitNoIndexFoundDifferences);
+            (string added, string? addedError) = await Git.RunAsync(worktree, [.. DiffCommand, "--no-index", "--", NoFile, path], cancellationToken, GitNoIndexFoundDifferences);
             if (addedError is not null)
             {
                 return Failed(addedError);

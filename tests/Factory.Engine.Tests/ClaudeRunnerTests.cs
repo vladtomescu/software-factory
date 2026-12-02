@@ -45,10 +45,7 @@ public sealed class ClaudeRunnerTests : IDisposable
 
         TestProcesses.Stop(_capturePath + ".child");
         TestProcesses.Stop(_capturePath + ".pid");
-        if (Directory.Exists(_root))
-        {
-            Directory.Delete(_root, recursive: true);
-        }
+        TestGit.DeleteFolder(_root);
     }
 
     private static ClaudeRunner CreateRunner()
@@ -284,6 +281,38 @@ public sealed class ClaudeRunnerTests : IDisposable
         string systemPrompt = ReadCapture().GetProperty("systemPrompt").GetString()!;
         Assert.StartsWith("Common prompt.\n\nClient addition.\n\n## Project rules\n\n", systemPrompt);
         Assert.EndsWith("\n\nProject rule text.", systemPrompt);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task RunAsync_TargetBranch_SendsTheTargetRulesOverTheJobsEditInTheFile()
+    {
+        TestGit.Init(_worktree);
+        File.WriteAllText(Path.Combine(_worktree, "AGENTS.md"), "Target rule text.\n");
+        TestGit.Commit(_worktree, "rules");
+        TestGit.Run(_worktree, "checkout", "-q", "-b", "job");
+        File.WriteAllText(Path.Combine(_worktree, "AGENTS.md"), "Rule text the job wrote.\n");
+
+        RunResult result = await CreateRunner().RunAsync(CreateRequest() with { TargetBranch = TestGit.Target });
+
+        string systemPrompt = ReadCapture().GetProperty("systemPrompt").GetString()!;
+        Assert.Equal(RunOutcome.Succeeded, result.Outcome);
+        Assert.Equal("Common prompt.\n\nClient addition.\n\n## Project rules\n\nThe rest of this prompt is AGENTS.md from the target branch. Follow its rules.\n\nTarget rule text.", systemPrompt);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task RunAsync_TargetBranchNotFound_ReturnsFailedAndStartsNothing()
+    {
+        TestGit.Init(_worktree);
+        File.WriteAllText(Path.Combine(_worktree, "AGENTS.md"), "Rule text the job wrote.\n");
+
+        RunResult result = await CreateRunner().RunAsync(CreateRequest() with { TargetBranch = "no-such-branch" });
+
+        Assert.Equal(RunOutcome.Failed, result.Outcome);
+        Assert.Contains("no-such-branch", result.Message);
+        Assert.False(File.Exists(_capturePath));
+        Assert.Empty(Directory.GetFiles(_jobFolder));
     }
 
     [Fact]

@@ -17,7 +17,20 @@ public sealed class RolePromptTests : IDisposable
 
     public void Dispose()
     {
-        Directory.Delete(_worktree, recursive: true);
+        TestGit.DeleteFolder(_worktree);
+    }
+
+    private void WriteRulesFiles(string? agentsText, string? claudeText)
+    {
+        if (agentsText is not null)
+        {
+            File.WriteAllText(Path.Combine(_worktree, "AGENTS.md"), agentsText);
+        }
+
+        if (claudeText is not null)
+        {
+            File.WriteAllText(Path.Combine(_worktree, "CLAUDE.md"), claudeText);
+        }
     }
 
     private static AgentRunRequest Request(string commonPrompt, string? clientAddition = null)
@@ -72,36 +85,94 @@ public sealed class RolePromptTests : IDisposable
     [InlineData(null, "Claude rules.\n", "CLAUDE.md", "Claude rules.")]
     [InlineData("Agents rules.\n", "Claude rules.\n", "AGENTS.md", "Agents rules.")]
     [InlineData(" \n", "Claude rules.\n", "CLAUDE.md", "Claude rules.")]
-    public void AppendProjectRules_RulesFile_FollowsThePrompt(string? agentsText, string? claudeText, string expectedFile, string expectedRules)
+    public async Task AppendProjectRulesAsync_NoTargetBranch_AppendsTheWorkingCopyRules(string? agentsText, string? claudeText, string expectedFile, string expectedRules)
     {
-        if (agentsText is not null)
-        {
-            File.WriteAllText(Path.Combine(_worktree, "AGENTS.md"), agentsText);
-        }
+        WriteRulesFiles(agentsText, claudeText);
 
-        if (claudeText is not null)
-        {
-            File.WriteAllText(Path.Combine(_worktree, "CLAUDE.md"), claudeText);
-        }
+        (string prompt, string? error) = await RolePrompt.AppendProjectRulesAsync("Role prompt.\n", _worktree, null);
 
-        string[] lines = RolePrompt.AppendProjectRules("Role prompt.\n", _worktree).Split('\n');
-
-        Assert.Equal(["Role prompt.", string.Empty, "## Project rules", string.Empty, $"The rest of this prompt is the worktree's {expectedFile}. Follow its rules.", string.Empty, expectedRules], lines);
+        Assert.Null(error);
+        Assert.Equal(["Role prompt.", string.Empty, "## Project rules", string.Empty, $"The rest of this prompt is the worktree's {expectedFile}. Follow its rules.", string.Empty, expectedRules], prompt.Split('\n'));
     }
 
     [Theory]
     [InlineData(null)]
     [InlineData(" \r\n\t\n")]
-    public void AppendProjectRules_NoRulesText_ReturnsThePromptUnchanged(string? agentsText)
+    public async Task AppendProjectRulesAsync_NoRulesText_ReturnsThePromptUnchanged(string? agentsText)
     {
-        if (agentsText is not null)
-        {
-            File.WriteAllText(Path.Combine(_worktree, "AGENTS.md"), agentsText);
-        }
+        WriteRulesFiles(agentsText, null);
 
-        string prompt = RolePrompt.AppendProjectRules("Role prompt.\n", _worktree);
+        (string prompt, string? error) = await RolePrompt.AppendProjectRulesAsync("Role prompt.\n", _worktree, null);
+
+        Assert.Null(error);
+        Assert.Equal("Role prompt.\n", prompt);
+    }
+
+    [Theory]
+    [Trait("Category", "Slow")]
+    [InlineData("Agents rules.\n", null, "AGENTS.md", "Agents rules.")]
+    [InlineData(null, "Claude rules.\n", "CLAUDE.md", "Claude rules.")]
+    [InlineData("Agents rules.\n", "Claude rules.\n", "AGENTS.md", "Agents rules.")]
+    [InlineData(" \n", "Claude rules.\n", "CLAUDE.md", "Claude rules.")]
+    public async Task AppendProjectRulesAsync_TargetBranch_AppendsTheRulesWhereTheJobLeftTheTarget(string? agentsText, string? claudeText, string expectedFile, string expectedRules)
+    {
+        TestGit.Init(_worktree);
+        WriteRulesFiles(agentsText, claudeText);
+        TestGit.Commit(_worktree, "base rules");
+        TestGit.Run(_worktree, "checkout", "-q", "-b", "job");
+        TestGit.Run(_worktree, "checkout", "-q", TestGit.Target);
+        WriteRulesFiles("Later target rules.\n", "Later target rules.\n");
+        TestGit.Commit(_worktree, "target moved");
+        TestGit.Run(_worktree, "checkout", "-q", "job");
+        WriteRulesFiles("Committed job rules.\n", "Committed job rules.\n");
+        TestGit.Commit(_worktree, "job commit");
+        WriteRulesFiles("Edited job rules.\n", "Edited job rules.\n");
+
+        (string prompt, string? error) = await RolePrompt.AppendProjectRulesAsync("Role prompt.\n", _worktree, TestGit.Target);
+
+        Assert.Null(error);
+        Assert.Equal(["Role prompt.", string.Empty, "## Project rules", string.Empty, $"The rest of this prompt is {expectedFile} from the target branch. Follow its rules.", string.Empty, expectedRules], prompt.Split('\n'));
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task AppendProjectRulesAsync_RulesFilesAddedOnlyByTheJob_ReturnsThePromptUnchanged()
+    {
+        TestGit.Init(_worktree);
+        TestGit.Run(_worktree, "checkout", "-q", "-b", "job");
+        WriteRulesFiles("Committed job rules.\n", "Committed job rules.\n");
+        TestGit.Commit(_worktree, "job commit");
+
+        (string prompt, string? error) = await RolePrompt.AppendProjectRulesAsync("Role prompt.\n", _worktree, TestGit.Target);
+
+        Assert.Null(error);
+        Assert.Equal("Role prompt.\n", prompt);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(TestGit.Target)]
+    public async Task AppendProjectRulesAsync_WorktreeFolderMissing_ReturnsThePromptUnchanged(string? targetBranch)
+    {
+        (string prompt, string? error) = await RolePrompt.AppendProjectRulesAsync("Role prompt.\n", Path.Combine(_worktree, "gone"), targetBranch);
+
+        Assert.Null(error);
+        Assert.Equal("Role prompt.\n", prompt);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public async Task AppendProjectRulesAsync_TargetBranchNotFound_ReturnsAnErrorThatNamesTheCause()
+    {
+        TestGit.Init(_worktree);
+        WriteRulesFiles("Worktree rules.\n", null);
+
+        (string prompt, string? error) = await RolePrompt.AppendProjectRulesAsync("Role prompt.\n", _worktree, "no-such-branch");
 
         Assert.Equal("Role prompt.\n", prompt);
+        Assert.NotNull(error);
+        Assert.Contains("no-such-branch", error);
+        Assert.Contains("git merge-base", error);
     }
 
     [Theory]

@@ -86,7 +86,11 @@ The common role prompts hold markers like `{tools:shell}`. The file `agents\tool
 
 ### Project rules
 
-Claude starts in the client root, so it never loads the worktree's rules file by itself. The Claude runner appends the text of the worktree's `AGENTS.md` to the role prompt. It takes `CLAUDE.md` when `AGENTS.md` is missing or empty. Codex and OpenCode load `AGENTS.md` themselves.
+Claude starts in the client root, so it never loads the worktree's rules file by itself. The Claude runner appends the text of `AGENTS.md` at the repo root to the role prompt. It takes `CLAUDE.md` when `AGENTS.md` is missing or empty.
+
+A job's run reads these files from the target branch, at the commit where the job's branch left it. So a job cannot rewrite the rules that judge it. A rules file that exists only on the job's branch gives no text. When git cannot read the target branch, the run does not start. Its result names the cause. A run without a target branch, such as a panel run, reads the files as they stand. A worktree folder that no longer exists gives no rules text.
+
+Codex and OpenCode load `AGENTS.md` from the worktree themselves. So the hard limits of the verifier, reviewer and summary writer prompts add a guard. A rules file that the job changed is part of the change, and it gives no rule.
 
 ### What each runner refuses
 
