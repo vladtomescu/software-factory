@@ -10,7 +10,7 @@ public abstract record JobMove
     /// <summary>The client's prepare script created the job's worktree, so the spec can start.</summary>
     public sealed record Start(string WorktreeFolder, string TargetBranch) : JobMove;
 
-    /// <summary>The spec writer finished. The risk it rated and the builder model that risk routes to stay on the job.</summary>
+    /// <summary>The spec is ready for the build. When <c>specApproval</c> lists its risk, a person approved it first. The risk the spec writer rated and the builder model that risk routes to stay on the job.</summary>
     public sealed record SpecReady(string BuilderModel, JobRisk Risk) : JobMove;
 
     public sealed record BuildReady : JobMove;
@@ -110,7 +110,7 @@ public sealed class JobStateMachine
         JobRecord? moved = move switch
         {
             JobMove.Start start when IsActiveAt(job, Station.Queue) => Enter(job, Station.Spec) with { WorktreeFolder = start.WorktreeFolder, TargetBranch = start.TargetBranch, RunNextAt = null },
-            JobMove.SpecReady ready when IsActiveAt(job, Station.Spec) => Enter(job, Station.Build) with { Round = Math.Min(job.Round + 1, _maxRounds), SpecRounds = job.Round, RoutedBuilderModel = ready.BuilderModel, Risk = ready.Risk },
+            JobMove.SpecReady ready when IsActiveAt(job, Station.Spec) => Enter(job, Station.Build) with { Round = Math.Min(job.Round + 1, _maxRounds), SpecRounds = job.Round, RoutedBuilderModel = ready.BuilderModel, Risk = ready.Risk, SpecApproval = null },
             JobMove.BuildReady when IsActiveAt(job, Station.Build) => Enter(job, Station.Verify),
             JobMove.VerifyPassed when IsActiveAt(job, Station.Verify) => Enter(job, Station.Review),
             JobMove.ReviewPassed passed when IsActiveAt(job, Station.Review) => Enter(job, Station.You) with { Reason = passed.Reason },
@@ -158,6 +158,12 @@ public sealed class JobStateMachine
     public static JobRecord RecordBaselineGateDone(JobRecord job)
     {
         return job with { IsBaselineGateDone = true };
+    }
+
+    /// <summary>Returns the job with its spec approval asked, approved or cleared. The approval changes no station, so this is no move.</summary>
+    public static JobRecord RecordSpecApproval(JobRecord job, SpecApproval? approval)
+    {
+        return job with { SpecApproval = approval };
     }
 
     /// <summary>Returns the model for the job's current round: a job routed to the step-up's first model steps up to its second after two failed builder rounds in this budget. Rounds the spec writer used do not count.</summary>
@@ -208,7 +214,7 @@ public sealed class JobStateMachine
 
     private static JobRecord Restart(JobRecord job)
     {
-        return job with { Station = Station.Queue, IsRejected = false, WorktreeFolder = null, TargetBranch = null, DeniedCommands = [], AllowedProtectedPaths = [], GateFingerprint = null, IsBaselineGateDone = false, Round = 0, SpecRounds = 0, RoutedBuilderModel = null, Risk = null, ChangeUrl = null, ChangeNextStep = null, Reason = null };
+        return job with { Station = Station.Queue, IsRejected = false, WorktreeFolder = null, TargetBranch = null, DeniedCommands = [], AllowedProtectedPaths = [], GateFingerprint = null, IsBaselineGateDone = false, SpecApproval = null, Round = 0, SpecRounds = 0, RoutedBuilderModel = null, Risk = null, ChangeUrl = null, ChangeNextStep = null, Reason = null };
     }
 
     private static bool IsActive(JobRecord job)

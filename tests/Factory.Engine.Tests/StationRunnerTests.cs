@@ -153,7 +153,7 @@ public sealed class StationRunnerTests : IDisposable
         _store.SaveTicket(jobId, "Please do this. " + TicketMarker);
     }
 
-    private ClientConfig Config(int rounds = 3, IReadOnlyList<string>? securityPaths = null, bool baselineGate = false)
+    private ClientConfig Config(int rounds = 3, IReadOnlyList<string>? securityPaths = null, bool baselineGate = false, IReadOnlyList<JobRisk>? specApproval = null)
     {
         Dictionary<string, RoleModel> models = ClientConfig.RequiredRoles.ToDictionary(role => role, _ => new RoleModel("sonnet", "sonnet", "opus"));
 
@@ -171,14 +171,35 @@ public sealed class StationRunnerTests : IDisposable
             ProtectedPaths = [ProtectedFile, "locked/"],
             SecurityPaths = securityPaths ?? [],
             BaselineGate = baselineGate,
+            SpecApproval = specApproval ?? [],
             RepoTargets = new Dictionary<string, string>(),
             DisplayNames = new DisplayNames("ticket", "change"),
         };
     }
 
-    private StationRunner NewStation(int rounds = 3, IReadOnlyList<string>? securityPaths = null, bool baselineGate = false)
+    private StationRunner NewStation(int rounds = 3, IReadOnlyList<string>? securityPaths = null, bool baselineGate = false, IReadOnlyList<JobRisk>? specApproval = null)
     {
-        return new StationRunner(Config(rounds, securityPaths, baselineGate), _store, new JobStateMachine(rounds), _runner, FakePrepare, FakeChecks, _commonAgents);
+        return new StationRunner(Config(rounds, securityPaths, baselineGate, specApproval), _store, new JobStateMachine(rounds), _runner, FakePrepare, FakeChecks, _commonAgents);
+    }
+
+    private static string RatedSpec(string risk)
+    {
+        return $"# Title\n\n## Rating\nRISK: {risk}\nSURFACES: none\n\nREADY\n";
+    }
+
+    private static string ApprovalQuestion(string risk)
+    {
+        return $"The spec is ready in `spec.md`. The spec writer rated its risk {risk}. The answer `approve` starts the build with this spec. Any other answer goes to the spec writer as a correction.";
+    }
+
+    private string ReadQuestions()
+    {
+        return File.ReadAllText(Path.Combine(JobFolder, StationRunner.QuestionsFileName));
+    }
+
+    private static int CountOf(string text, string part)
+    {
+        return text.Split(part).Length - 1;
     }
 
     private static ScriptResult Script(int exitCode, string stdout = "", string stderr = "")
@@ -547,6 +568,204 @@ public sealed class StationRunnerTests : IDisposable
         Assert.Equal(Station.You, job.Station);
         Assert.Equal([SpecWriter, SpecWriter, Builder, Verifier, CodeReviewer, SummaryWriter], _runner.Roles);
         Assert.Equal(2, _checksCalls.Count);
+    }
+
+    /// <summary>An unreadable <c>RISK:</c> line counts as high.</summary>
+    [Theory]
+    [InlineData("low", null)]
+    [InlineData("medium", "medium")]
+    [InlineData("high", "high")]
+    [InlineData("severe", "high")]
+    public async Task RunAsync_ReadySpecWithARiskInTheApprovalList_ParksWithTheQuestionAndOtherwiseGoesToBuild(string risk, string? askedRisk)
+    {
+        _runner.Next(SpecWriter, Writes("spec.md", RatedSpec(risk)));
+
+        JobRecord job = await Drive(NewStation(specApproval: [JobRisk.Medium, JobRisk.High]));
+
+        if (askedRisk is null)
+        {
+            Assert.Equal(Station.You, job.Station);
+            Assert.Null(job.SpecApproval);
+            Assert.False(File.Exists(Path.Combine(JobFolder, StationRunner.QuestionsFileName)));
+            return;
+        }
+
+        Assert.Equal(Station.Spec, job.Station);
+        Assert.Equal(ParkReason.Question, job.ParkedFor);
+        Assert.Equal(SpecApproval.Asked, job.SpecApproval);
+        Assert.Equal(0, job.Round);
+        Assert.Null(job.Risk);
+        Assert.Equal(ApprovalQuestion(askedRisk), job.Reason);
+        Assert.Equal([SpecWriter], _runner.Roles);
+        Assert.Contains($"## Question: the spec waits for approval\n\n{ApprovalQuestion(askedRisk)}\n\n", ReadQuestions());
+    }
+
+    /// <summary>The answer and the run come from fresh station runners, so the approval also holds across an engine restart before the build starts.</summary>
+    [Theory]
+    [InlineData("approve")]
+    [InlineData("Approve.")]
+    [InlineData("  APPROVE  ")]
+    [InlineData("\napprove.\n")]
+    public async Task RunAsync_ApproveAnswer_StartsTheBuildFromTheSameSpecWithNoSecondSpecWriterRun(string answer)
+    {
+        string spec = RatedSpec("high");
+        _runner.Next(SpecWriter, Writes("spec.md", spec));
+        await Drive(NewStation(specApproval: [JobRisk.High]));
+
+        NewStation(specApproval: [JobRisk.High]).Answer(JobId, answer);
+
+        Assert.Equal(SpecApproval.Approved, Saved.SpecApproval);
+        Assert.Null(Saved.ParkedFor);
+
+        JobRecord job = await Drive(NewStation(specApproval: [JobRisk.High]));
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Null(job.SpecApproval);
+        Assert.Equal(JobRisk.High, job.Risk);
+        Assert.Equal(1, job.Round);
+        Assert.Equal(0, job.SpecRounds);
+        Assert.Equal([SpecWriter, Builder, Verifier, CodeReviewer, SummaryWriter], _runner.Roles);
+        Assert.Equal(spec, File.ReadAllText(Path.Combine(JobFolder, StationRunner.SpecFileName)));
+        Assert.Equal(1, CountOf(ReadQuestions(), "## Question: the spec waits for approval"));
+    }
+
+    [Theory]
+    [InlineData("high", true)]
+    [InlineData("low", false)]
+    public async Task RunAsync_CorrectionAnswer_RunsTheSpecWriterAgainAndAsksAgainOnlyForARiskInTheList(string newRisk, bool asksAgain)
+    {
+        _runner.Next(SpecWriter, Writes("spec.md", RatedSpec("high")));
+        _runner.Next(SpecWriter, Writes("spec.md", RatedSpec(newRisk)));
+        StationRunner station = NewStation(specApproval: [JobRisk.High]);
+        await Drive(station);
+
+        station.Answer(JobId, "Name the page Settings.");
+
+        Assert.Null(Saved.SpecApproval);
+
+        JobRecord job = await Drive(station);
+
+        string questions = ReadQuestions();
+        Assert.Contains("Name the page Settings.", questions);
+        Assert.Equal(asksAgain ? 2 : 1, CountOf(questions, "## Question: the spec waits for approval"));
+        Assert.All(ReadRunLog().Where(entry => entry.Agent == SpecWriter), entry => Assert.Equal(0, entry.Round));
+        if (asksAgain)
+        {
+            Assert.Equal(ParkReason.Question, job.ParkedFor);
+            Assert.Equal(SpecApproval.Asked, job.SpecApproval);
+            Assert.Equal(0, job.Round);
+            Assert.Equal([SpecWriter, SpecWriter], _runner.Roles);
+            return;
+        }
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal(1, job.Round);
+        Assert.Equal(0, job.SpecRounds);
+        Assert.Equal([SpecWriter, SpecWriter, Builder, Verifier, CodeReviewer, SummaryWriter], _runner.Roles);
+    }
+
+    [Fact]
+    public async Task RunAsync_CorrectionThenASpecWriterQuestion_TreatsTheNextAnswerAsAnAnswerToTheSpecWriter()
+    {
+        _runner.Next(SpecWriter, Writes("spec.md", RatedSpec("high")));
+        _runner.Next(SpecWriter, Writes("spec.md", QuestionSpec));
+        StationRunner station = NewStation(specApproval: [JobRisk.High]);
+        await Drive(station);
+        station.Answer(JobId, "Name the page Settings.");
+
+        JobRecord parked = await Drive(station);
+
+        Assert.Equal(ParkReason.Question, parked.ParkedFor);
+        Assert.Null(parked.SpecApproval);
+        Assert.Equal("1. Which page?", parked.Reason);
+        Assert.Contains("## Question from the spec-writer, round 0", ReadQuestions());
+
+        station.Answer(JobId, "approve");
+
+        Assert.Null(Saved.SpecApproval);
+
+        JobRecord job = await Drive(station);
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal([SpecWriter, SpecWriter, SpecWriter, Builder, Verifier, CodeReviewer, SummaryWriter], _runner.Roles);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("# Title\n\n## Rating\nRISK: high\n\n## Questions\n1. Which page?\n\nQUESTION\n")]
+    [InlineData("# Title\n\n## Rating\nRISK: high\n")]
+    public async Task RunAsync_ApproveAnswerWithAMissingOrUnreadySpec_RunsTheSpecWriterAgainAndAsksAgain(string? specAtApproval)
+    {
+        _runner.Next(SpecWriter, Writes("spec.md", RatedSpec("high")));
+        _runner.Next(SpecWriter, Writes("spec.md", RatedSpec("high")));
+        StationRunner station = NewStation(specApproval: [JobRisk.High]);
+        await Drive(station);
+        station.Answer(JobId, "approve");
+        string specFile = Path.Combine(JobFolder, StationRunner.SpecFileName);
+        if (specAtApproval is null)
+        {
+            File.Delete(specFile);
+        }
+        else
+        {
+            File.WriteAllText(specFile, specAtApproval);
+        }
+
+        JobRecord job = await Drive(station);
+
+        Assert.Equal(Station.Spec, job.Station);
+        Assert.Equal(ParkReason.Question, job.ParkedFor);
+        Assert.Equal(SpecApproval.Asked, job.SpecApproval);
+        Assert.Equal([SpecWriter, SpecWriter], _runner.Roles);
+        Assert.Equal(2, CountOf(ReadQuestions(), "## Question: the spec waits for approval"));
+    }
+
+    [Fact]
+    public async Task RunAsync_FailedBaselineThenAReadySpecInTheList_AsksTheTwoEngineQuestionsInTurn()
+    {
+        _checksResults.Enqueue(Script(1, string.Empty, "test X fails on main"));
+        _runner.Next(SpecWriter, Writes("spec.md", RatedSpec("high")));
+        StationRunner station = NewStation(baselineGate: true, specApproval: [JobRisk.High]);
+        await Drive(station);
+        station.Answer(JobId, "Build on it.");
+
+        Assert.Null(Saved.SpecApproval);
+
+        JobRecord parked = await Drive(station);
+
+        Assert.Equal(ParkReason.Question, parked.ParkedFor);
+        Assert.Equal(SpecApproval.Asked, parked.SpecApproval);
+        Assert.Equal(ApprovalQuestion("high"), parked.Reason);
+
+        station.Answer(JobId, "approve");
+        JobRecord job = await Drive(station);
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal([SpecWriter, Builder, Verifier, CodeReviewer, SummaryWriter], _runner.Roles);
+        string questions = ReadQuestions();
+        int baseline = questions.IndexOf("## Question: the target branch fails the checks", StringComparison.Ordinal);
+        int baselineAnswer = questions.IndexOf("Build on it.", StringComparison.Ordinal);
+        int approval = questions.IndexOf("## Question: the spec waits for approval", StringComparison.Ordinal);
+        int approveAnswer = questions.IndexOf("### Answer\n\napprove", StringComparison.Ordinal);
+        Assert.True(baseline >= 0 && baseline < baselineAnswer && baselineAnswer < approval && approval < approveAnswer, questions);
+    }
+
+    [Fact]
+    public async Task RunAsync_FeedbackAfterAnApprovedSpec_GoesToBuildWithNoSecondApproval()
+    {
+        _runner.Next(SpecWriter, Writes("spec.md", RatedSpec("high")));
+        StationRunner station = NewStation(specApproval: [JobRisk.High]);
+        await Drive(station);
+        station.Answer(JobId, "approve");
+        await Drive(station);
+        _store.Save(new JobStateMachine().Apply(Saved, new JobMove.Feedback()));
+
+        JobRecord job = await Drive(station);
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Null(job.ParkedFor);
+        Assert.Equal([SpecWriter, Builder, Verifier, CodeReviewer, SummaryWriter, Builder, Verifier, CodeReviewer, SummaryWriter], _runner.Roles);
+        Assert.Equal(1, CountOf(ReadQuestions(), "## Question: the spec waits for approval"));
     }
 
     [Fact]

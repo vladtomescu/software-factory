@@ -195,6 +195,38 @@ public sealed class ClientScriptsTests : IDisposable
         Assert.Contains("'baselineGate'", ex.Message);
     }
 
+    [Theory]
+    [InlineData(null, new JobRisk[] { })]
+    [InlineData("[]", new JobRisk[] { })]
+    [InlineData("[\"high\"]", new[] { JobRisk.High })]
+    [InlineData("[\"low\",\"medium\",\"high\"]", new[] { JobRisk.Low, JobRisk.Medium, JobRisk.High })]
+    public void Load_SpecApproval_ReadsTheRisksAndDefaultsToEmpty(string? value, JobRisk[] expected)
+    {
+        if (value is not null)
+        {
+            EditConfig(root => root["specApproval"] = JsonNode.Parse(value));
+        }
+
+        Assert.Equal(expected, ClientConfig.Load(_clientFolder).SpecApproval);
+    }
+
+    [Theory]
+    [InlineData("\"high\"")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("[\"severe\"]")]
+    [InlineData("[\"High\"]")]
+    [InlineData("[2]")]
+    [InlineData("[null]")]
+    public void Load_SpecApprovalNotAListOfRisks_NamesTheField(string value)
+    {
+        EditConfig(root => root["specApproval"] = JsonNode.Parse(value));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'specApproval'", ex.Message);
+    }
+
     [Fact]
     public void Load_RoleRunFiles_ResolvesThemInTheClientFolder()
     {

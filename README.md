@@ -14,6 +14,7 @@ A local engine that turns tickets into reviewed code changes with headless Claud
 - A person approves on the board. One approval allows one commit, one push and one change.
 - Each passed gate stores a fingerprint of the worktree in `job.json`. A file that changes after the gate fails the verifier's or the reviewers' round. At Post such a change refuses the first Post and names the paths. A second Post delivers them. Taking a fingerprint writes loose objects into the repo's object store.
 - With `baselineGate` on, the engine runs the client's checks once on each fresh worktree, before the spec. A failure parks the job, and the builder learns which checks failed before any change.
+- With `specApproval` set, a ready spec of a listed risk waits for a person before the build. The answer `approve` starts the build. Any other answer corrects the spec.
 - The board shows state, diffs, questions and panels. A person merges only through the Merge button or by hand.
 - The builder answers each feedback under `## Answers` in `build.md`. The board shows each feedback with its answer at the top of the job page.
 - The engine holds no tracker code and no code host code. Client scripts do all of that.
@@ -75,6 +76,7 @@ Optional fields:
 - `prices`: a model name to `{ "input", "cachedInput", "output" }`, in USD per million tokens. The engine uses it only for a reply that holds tokens and no cost. Codex gives no cost, so a Codex client needs it. OpenCode and Claude give a cost.
 - `securityPaths`: path patterns with the syntax of `protectedPaths`. The security reviewer runs when the spec flags security or the job's diff changes a matching path. It also runs when git cannot read the diff. A path hit writes `security-trigger.md` into the round folder, and the board reads it. The default is an empty list.
 - `baselineGate`: `true` or `false`. The default is `false`. When it is `true`, the engine runs `checks.ps1` once on each job's fresh worktree, before the spec writer's first run. A pass counts for every later job on the same commit until the engine stops. A failure writes `baseline-gate.md` into the job folder and parks the job with a question. The answer starts the spec anyway. The spec writer reads the answer, and the builder reads that file. A script that cannot run parks the job as an environment failure, and Try again runs the checks again. After Retry the job needs a baseline again, and a cached pass counts.
+- `specApproval`: a list of risks, each `low`, `medium` or `high`. The default is an empty list. Any other value stops the engine at load. A ready spec with a listed risk parks the job with a question before the build. An unreadable `RISK:` line counts as `high`. The answer `approve` starts the build from `spec.md` as it stands. The spec writer does not run again for it, unless `spec.md` is missing or no longer ends with `READY`. Any other answer goes to the spec writer as a correction. A new ready spec with a listed risk asks again. `job.json` keeps the approval in `SpecApproval`, so an engine restart keeps it.
 
 ## Runners
 

@@ -79,6 +79,9 @@ public sealed class StationRunner
     public const string SecurityTriggerFileName = "security-trigger.md";
     public const string SummaryWriterRole = "summary-writer";
 
+    /// <summary>The answer that approves a spec that waits for approval.</summary>
+    private const string ApprovalWord = "approve";
+
     /// <summary>The fields of <c>delivery.json</c>, which the client's deliver script reads.</summary>
     private static readonly string[] DeliveryFields = ["commitMessage", "changeTitle", "changeDescription"];
 
@@ -171,13 +174,18 @@ public sealed class StationRunner
         return job;
     }
 
-    /// <summary>Stores his answer in <c>questions.md</c> and releases a job parked for a question or a command. <see cref="RunAsync"/> then runs its station again, with no round used.</summary>
+    /// <summary>Stores the answer in <c>questions.md</c> and releases a job parked for a question or a command. <see cref="RunAsync"/> then runs its station again, with no round used. An answer to the spec approval question approves the spec or corrects it.</summary>
     /// <exception cref="IllegalJobMoveException">The job waits for no answer.</exception>
     public JobRecord Answer(string jobId, string answer)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(answer);
         JobRecord job = _store.Load(jobId) ?? throw new InvalidOperationException($"Job {jobId} has no {JobStore.JobFileName}.");
         JobRecord moved = _machine.Apply(job, new JobMove.Answer());
+        if (job.SpecApproval == SpecApproval.Asked)
+        {
+            moved = JobStateMachine.RecordSpecApproval(moved, IsApproval(answer) ? SpecApproval.Approved : null);
+        }
+
         AppendQuestions(job, $"### Answer\n\n{answer.Trim()}\n\n");
         _store.Save(moved);
 
@@ -293,8 +301,22 @@ public sealed class StationRunner
             }
         }
 
+        string specFile = Path.Combine(_store.GetJobFolder(job.Id), SpecFileName);
+        if (job.SpecApproval == SpecApproval.Approved)
+        {
+            // A second spec writer run could change the approved spec. So the build starts from the file as it stands.
+            SpecOutcome approved = AgentOutcome.ParseSpec(File.Exists(specFile) ? await File.ReadAllTextAsync(specFile, cancellationToken) : string.Empty);
+            if (approved.Result == SpecResult.Ready)
+            {
+                return MoveSpecReady(job, approved.Risk);
+            }
+
+            job = JobStateMachine.RecordSpecApproval(job, null);
+            _store.Save(job);
+        }
+
         string role = ModelRouter.SpecWriterRole;
-        (job, RunResult result, string output) = await RunAgentAsync(job, role, _router.ModelFor(role, job.Risk), Path.Combine(_store.GetJobFolder(job.Id), SpecFileName), cancellationToken);
+        (job, RunResult result, string output) = await RunAgentAsync(job, role, _router.ModelFor(role, job.Risk), specFile, cancellationToken);
         if (result.Outcome != RunOutcome.Succeeded)
         {
             return await StopForRunProblemAsync(job, role, result, cancellationToken);
@@ -304,10 +326,34 @@ public sealed class StationRunner
 
         return outcome.Result switch
         {
-            SpecResult.Ready => Move(job, new JobMove.SpecReady(_router.RoutedBuilderModel(outcome.Risk), outcome.Risk)),
+            SpecResult.Ready when _config.SpecApproval.Contains(outcome.Risk) => AskForSpecApproval(job, outcome.Risk),
+            SpecResult.Ready => MoveSpecReady(job, outcome.Risk),
             SpecResult.Question => ParkWithQuestion(job, ParkReason.Question, role, ReadSection(output, "Questions", $"The spec writer asked a question. See {SpecFileName}.")),
             _ => await FailRoundAsync(job, $"The {role} wrote no result word in {SpecFileName}.", cancellationToken),
         };
+    }
+
+    private JobRecord MoveSpecReady(JobRecord job, JobRisk risk)
+    {
+        return Move(job, new JobMove.SpecReady(_router.RoutedBuilderModel(risk), risk));
+    }
+
+    /// <summary>Parks a ready spec whose risk <c>specApproval</c> lists, so a person reads it before the build. The flag tells <see cref="Answer"/> that the answer approves or corrects the spec.</summary>
+    private JobRecord AskForSpecApproval(JobRecord job, JobRisk risk)
+    {
+        string question = $"The spec is ready in `{SpecFileName}`. The spec writer rated its risk {risk.ToString().ToLowerInvariant()}. The answer `{ApprovalWord}` starts the build with this spec. Any other answer goes to the spec writer as a correction.";
+        AppendQuestions(job, $"## Question: the spec waits for approval\n\n{question}\n\n");
+
+        return Move(JobStateMachine.RecordSpecApproval(job, SpecApproval.Asked), new JobMove.Park(ParkReason.Question, question));
+    }
+
+    /// <summary>Tells whether an answer approves the spec: the approval word alone, in any case, with an optional dot at the end.</summary>
+    private static bool IsApproval(string answer)
+    {
+        string word = answer.Trim();
+        word = word.EndsWith('.') ? word[..^1] : word;
+
+        return word.Equals(ApprovalWord, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Runs the client's checks on the fresh worktree, so a target branch that already fails them never blames the builder. A failure of the work writes <see cref="BaselineGateFileName"/> and parks the job for an answer with the flag set. The answer then goes on to the spec. A pass counts for every later job on the same commit.</summary>

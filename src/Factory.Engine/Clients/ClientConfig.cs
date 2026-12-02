@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Factory.Engine.Jobs;
 using Factory.Engine.Runs;
@@ -79,6 +80,7 @@ public sealed partial record ClientConfig
     private const string PricesField = "prices";
     private const string SecurityPathsField = "securityPaths";
     private const string BaselineGateField = "baselineGate";
+    private const string SpecApprovalField = "specApproval";
     private const char ProjectNumberSeparator = '#';
     private const char ProjectPathSeparator = '/';
 
@@ -132,7 +134,7 @@ public sealed partial record ClientConfig
     private static readonly string[] StepUpFields = ["from", "to"];
     private static readonly string[] PriceFields = ["input", "cachedInput", "output"];
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
+    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true, Converters = { new JsonStringEnumConverter() } };
 
     /// <summary>The client's root folder: runs start here, and script paths stay inside it. In <c>client.json</c> it is absolute or relative to the client folder.</summary>
     public string RootFolder { get; init; } = string.Empty;
@@ -165,6 +167,9 @@ public sealed partial record ClientConfig
 
     /// <summary>True runs the client's checks once on each job's fresh worktree, before the spec writer's first run. Optional in <c>client.json</c>.</summary>
     public bool BaselineGate { get; init; }
+
+    /// <summary>The risks whose ready spec waits for a person's approval before the build. Optional in <c>client.json</c>.</summary>
+    public IReadOnlyList<JobRisk> SpecApproval { get; init; } = [];
 
     /// <summary>Target branch per repo.</summary>
     public IReadOnlyDictionary<string, string> RepoTargets { get; init; } = new Dictionary<string, string>();
@@ -331,6 +336,7 @@ public sealed partial record ClientConfig
         ValidatePrices(root);
         ValidateSecurityPaths(root);
         ValidateBaselineGate(root);
+        ValidateSpecApproval(root);
         RequireTextWhenPresent(root, BoardTitleField);
         RequireTextWhenPresent(root, MergeScriptField);
         RequireTextWhenPresent(root, ReleaseScriptField);
@@ -605,6 +611,14 @@ public sealed partial record ClientConfig
         if (root.ContainsKey(BaselineGateField) && !(root[BaselineGateField] is JsonValue value && value.TryGetValue(out bool _)))
         {
             throw new ClientConfigException($"Client config field '{BaselineGateField}' must be true or false.");
+        }
+    }
+
+    private static void ValidateSpecApproval(JsonObject root)
+    {
+        if (root.ContainsKey(SpecApprovalField) && !(root[SpecApprovalField] is JsonArray risks && risks.All(risk => risk is JsonValue value && value.TryGetValue(out string? text) && RiskFields.Contains(text, StringComparer.Ordinal))))
+        {
+            throw new ClientConfigException($"Client config field '{SpecApprovalField}' must be an array of risks: {string.Join(", ", RiskFields)}.");
         }
     }
 

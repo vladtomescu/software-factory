@@ -751,11 +751,20 @@ public class JobStateMachineTests
     [Fact]
     public void Apply_Retry_RestartsTheRejectedJobFromQueue()
     {
-        JobRecord rejected = States["Rejected"] with { WorktreeFolder = Worktree, TargetBranch = Target, DeniedCommands = ["ssh -V"], Round = 3, SpecRounds = 1, ChangeUrl = "https://host.test/change/1", ChangeNextStep = "Merge it", IsBaselineGateDone = true };
+        JobRecord rejected = States["Rejected"] with { WorktreeFolder = Worktree, TargetBranch = Target, DeniedCommands = ["ssh -V"], Round = 3, SpecRounds = 1, ChangeUrl = "https://host.test/change/1", ChangeNextStep = "Merge it", IsBaselineGateDone = true, SpecApproval = SpecApproval.Approved };
 
         JobRecord retried = _machine.Apply(rejected, new JobMove.Retry());
 
         Assert.Equal(NewJob, retried);
+    }
+
+    [Fact]
+    public void Apply_SpecReadyAfterApproval_ClearsTheApproval()
+    {
+        JobRecord moved = _machine.Apply(States["Spec"] with { SpecApproval = SpecApproval.Approved }, new JobMove.SpecReady(Sonnet, JobRisk.High));
+
+        Assert.Equal(Station.Build, moved.Station);
+        Assert.Null(moved.SpecApproval);
     }
 
     [Fact]

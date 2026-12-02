@@ -58,6 +58,9 @@ public sealed record JobRecord
     /// <summary>True once the client's checks ran on the job's fresh worktree before its spec and passed or failed the work. That baseline then never runs again for the job. Retry clears it, and Feedback keeps it.</summary>
     public bool IsBaselineGateDone { get; init; }
 
+    /// <summary>Where the ready spec stands in its approval, while the client's <c>specApproval</c> lists its risk. Null means no approval is open. The move to Build and Retry clear it.</summary>
+    public SpecApproval? SpecApproval { get; init; }
+
     /// <summary>True while he keeps the finished job local, on the "Finished, not posted" shelf. It keeps its station at You, its worktree, branch and proofs, and nothing reaches the code host until Post.</summary>
     public bool IsKeptLocal { get; init; }
 
