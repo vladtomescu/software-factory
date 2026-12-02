@@ -318,11 +318,21 @@ public sealed class StationRunner
         }
 
         string role = ModelRouter.VerifierRole;
+        string model = _router.ModelFor(role, job.Risk);
         string outputFile = Path.Combine(RoundFolder(job), VerifyFileName);
-        (job, RunResult result, string output) = await RunAgentAsync(job, role, _router.ModelFor(role, job.Risk), outputFile, cancellationToken);
+        (job, RunResult result, string output) = await RunAgentAsync(job, role, model, outputFile, cancellationToken);
+
+        // The builder cannot fix a verifier problem, so the verifier runs once more before it costs a round.
+        // The engine deletes the first run's file, so the board shows the second run as running.
+        if (!result.PausesJob && (result.Outcome != RunOutcome.Succeeded || AgentOutcome.ParseVerify(output) == VerifyVerdict.Missing))
+        {
+            File.Delete(outputFile);
+            (job, result, output) = await RunAgentAsync(job, role, model, outputFile, cancellationToken);
+        }
+
         if (result.Outcome != RunOutcome.Succeeded)
         {
-            return await StopForRunProblemAsync(job, role, result, cancellationToken);
+            return result.PausesJob ? Pause(job, result) : await FailRoundAsync(job, FailedTwice(role, DescribeFailure(role, result)), cancellationToken);
         }
 
         string verifyFile = $"{RoundFolderName(job.Round)}/{VerifyFileName}";
@@ -331,11 +341,11 @@ public sealed class StationRunner
         {
             VerifyVerdict.Passed or VerifyVerdict.RuntimeUnverified => Move(job, new JobMove.VerifyPassed()),
             VerifyVerdict.GapsFound => await FailRoundAsync(job, $"The verifier found gaps. See {verifyFile}.", cancellationToken),
-            _ => await FailRoundAsync(job, $"The {role} wrote no verdict in {verifyFile}.", cancellationToken),
+            _ => await FailRoundAsync(job, FailedTwice(role, $"The {role} wrote no verdict in {verifyFile}."), cancellationToken),
         };
     }
 
-    /// <summary>Starts every reviewer at once and waits for all of them. A pause wins over a verdict, because a later run repeats the whole review and costs no round.</summary>
+    /// <summary>Starts every reviewer at once and waits for all of them. A pause wins over a verdict, because a later run repeats the whole review and costs no round. A reviewer that failed or wrote no verdict runs once more, unless a review asks for changes.</summary>
     private async Task<JobRecord> RunReviewAsync(JobRecord job, CancellationToken cancellationToken)
     {
         IReadOnlyList<ReviewerAssignment> reviewers = _router.Reviewers(job.Risk, HasSecuritySurface(job));
@@ -351,10 +361,37 @@ public sealed class StationRunner
             return Pause(job, finished[pausedAt].Result);
         }
 
+        // The builder cannot fix a reviewer problem, so the reviewer runs once more. A review that asks for changes fails the round anyway.
+        // The engine deletes the first run's file, as for the verifier.
+        bool asksForChanges = finished.Any(run => AgentOutcome.ParseReview(run.Output) == ReviewVerdict.Changes);
+        int[] again = asksForChanges ? [] : Enumerable.Range(0, finished.Length).Where(index => finished[index].Result.Outcome != RunOutcome.Succeeded || AgentOutcome.ParseReview(finished[index].Output) == ReviewVerdict.Missing).ToArray();
+        if (again.Length > 0)
+        {
+            foreach (int index in again)
+            {
+                File.Delete(Path.Combine(roundFolder, reviewers[index].FileName));
+            }
+
+            AgentRun[] second = await Task.WhenAll(again.Select(index => ExecuteAgentAsync(job, reviewers[index].Role, reviewers[index].Model, Path.Combine(roundFolder, reviewers[index].FileName), cancellationToken)));
+            job = KeepDeniedCommands(job, second.Select(run => run.Result));
+            for (int position = 0; position < again.Length; position++)
+            {
+                finished[again[position]] = second[position];
+            }
+
+            pausedAt = Array.FindIndex(second, run => run.Result.PausesJob);
+            if (pausedAt >= 0)
+            {
+                return Pause(job, second[pausedAt].Result);
+            }
+        }
+
         int failedAt = Array.FindIndex(finished, run => run.Result.Outcome != RunOutcome.Succeeded);
         if (failedAt >= 0)
         {
-            return await FailRoundAsync(job, DescribeFailure(reviewers[failedAt].Role, finished[failedAt].Result), cancellationToken);
+            string failure = DescribeFailure(reviewers[failedAt].Role, finished[failedAt].Result);
+
+            return await FailRoundAsync(job, again.Length > 0 ? FailedTwice(reviewers[failedAt].Role, failure) : failure, cancellationToken);
         }
 
         ReviewVerdict[] verdicts = finished.Select(run => AgentOutcome.ParseReview(run.Output)).ToArray();
@@ -365,10 +402,14 @@ public sealed class StationRunner
             return await FailRoundAsync(job, $"The review asks for changes. See {string.Join(", ", asking)}.", cancellationToken);
         }
 
-        string[] silent = reviewers.Where((_, index) => verdicts[index] == ReviewVerdict.Missing).Select(reviewer => $"{round}/{reviewer.FileName}").ToArray();
+        // Every reviewer without a verdict here ran twice, because the first pass asked for no changes.
+        ReviewerAssignment[] silent = reviewers.Where((_, index) => verdicts[index] == ReviewVerdict.Missing).ToArray();
         if (silent.Length > 0)
         {
-            return await FailRoundAsync(job, $"No verdict on the first line of {string.Join(", ", silent)}.", cancellationToken);
+            string roles = string.Join(", ", silent.Select(reviewer => reviewer.Role));
+            string files = string.Join(", ", silent.Select(reviewer => $"{round}/{reviewer.FileName}"));
+
+            return await FailRoundAsync(job, FailedTwice(roles, $"No verdict on the first line of {files}."), cancellationToken);
         }
 
         // The builder cannot fix a summary problem, so it gets one more run and never costs a round.
@@ -640,6 +681,11 @@ public sealed class StationRunner
     private static string DescribeFailure(string role, RunResult result)
     {
         return $"The {role} run failed with exit code {result.ExitCode}: {result.Message}";
+    }
+
+    private static string FailedTwice(string role, string problem)
+    {
+        return $"The {role} failed twice. {problem}";
     }
 
     internal static string? ReadString(ScriptResult result, string name)

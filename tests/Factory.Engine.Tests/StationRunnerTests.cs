@@ -606,18 +606,70 @@ public sealed class StationRunnerTests : IDisposable
         Assert.Equal(expected, ChangedPaths.IsProtected(path, [entry]));
     }
 
-    [Theory]
-    [InlineData("gaps_found")]
-    [InlineData("no such word")]
-    public async Task RunAsync_VerifierWithoutAPass_ReturnsToBuild(string lastLine)
+    [Fact]
+    public async Task RunAsync_VerifierFindsGaps_ReturnsToBuild()
     {
-        _runner.Next(Verifier, WritesInRound("verify.md", "# Verify\n\n" + lastLine + "\n"));
+        _runner.Next(Verifier, WritesInRound("verify.md", "# Verify\n\ngaps_found\n"));
 
         JobRecord job = await Drive(NewStation());
 
         Assert.Equal([SpecWriter, Builder, Verifier, Builder, Verifier, CodeReviewer, SummaryWriter], _runner.Roles);
         Assert.Equal(2, job.Round);
         Assert.Contains("round-1/verify.md", _runner.Calls.Where(call => call.Role == Builder).Last().JobAtStart.Reason);
+    }
+
+    /// <summary>The first run fails, fails after it wrote a verdict, or writes no verdict. The second run never sees the first run's file.</summary>
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(true, "passed")]
+    [InlineData(false, "no such word")]
+    public async Task RunAsync_VerifierProblemOnce_RunsItAgainAndKeepsTheRound(bool failedRun, string? lastLine)
+    {
+        _runner.Next(Verifier, (runner, request) =>
+        {
+            if (lastLine is not null)
+            {
+                runner.WriteInRound(request, "verify.md", "# Verify\n\n" + lastLine + "\n");
+            }
+
+            return Task.FromResult(failedRun ? Failed() : FakeRunner.Ok());
+        });
+        bool firstFileLeft = true;
+        _runner.Next(Verifier, (runner, request) =>
+        {
+            firstFileLeft = File.Exists(RoundFile(1, "verify.md"));
+            runner.WriteInRound(request, "verify.md", "# Verify\n\npassed\n");
+
+            return Task.FromResult(FakeRunner.Ok());
+        });
+
+        JobRecord job = await Drive(NewStation());
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal(1, job.Round);
+        Assert.Null(job.Reason);
+        Assert.Equal([SpecWriter, Builder, Verifier, Verifier, CodeReviewer, SummaryWriter], _runner.Roles);
+        Assert.Equal([failedRun ? RunOutcome.Failed : RunOutcome.Succeeded, RunOutcome.Succeeded], ReadRunLog().Where(entry => entry.Agent == Verifier).Select(entry => entry.Outcome));
+        Assert.False(firstFileLeft);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RunAsync_VerifierProblemTwice_ReturnsToBuildWithTheReason(bool failedRun)
+    {
+        for (int run = 0; run < 2; run++)
+        {
+            _runner.Next(Verifier, failedRun ? Returns(Failed()) : WritesInRound("verify.md", "# Verify\n\nno such word\n"));
+        }
+
+        JobRecord job = await Drive(NewStation());
+
+        Assert.Equal([SpecWriter, Builder, Verifier, Verifier, Builder, Verifier, CodeReviewer, SummaryWriter], _runner.Roles);
+        Assert.Equal(2, job.Round);
+        string reason = _runner.Calls.Where(call => call.Role == Builder).Last().JobAtStart.Reason!;
+        Assert.Contains("The verifier failed twice.", reason);
+        Assert.Contains(failedRun ? "it crashed" : "round-1/verify.md", reason);
     }
 
     [Fact]
@@ -714,28 +766,130 @@ public sealed class StationRunnerTests : IDisposable
         Assert.Contains("round-1/review-code.md", seenBySummaryWriter);
     }
 
+    /// <summary>A null text is a failed run.</summary>
     [Theory]
     [InlineData("no verdict line\n")]
     [InlineData("Looks fine.\nVERDICT: PASS\n")]
-    public async Task RunAsync_ReviewWithoutVerdict_ReturnsToBuild(string text)
+    [InlineData(null)]
+    public async Task RunAsync_ReviewerProblemTwice_ReturnsToBuildWithTheReason(string? text)
     {
-        _runner.Next(CodeReviewer, WritesInRound("review-code.md", text));
+        for (int run = 0; run < 2; run++)
+        {
+            _runner.Next(CodeReviewer, text is null ? Returns(Failed()) : WritesInRound("review-code.md", text));
+        }
 
         JobRecord job = await Drive(NewStation());
 
         Assert.Equal(2, job.Round);
-        Assert.Equal(2, _runner.Roles.Count(role => role == CodeReviewer));
+        Assert.Equal([SpecWriter, Builder, Verifier, CodeReviewer, CodeReviewer, Builder, Verifier, CodeReviewer, SummaryWriter], _runner.Roles);
+        string reason = _runner.Calls.Where(call => call.Role == Builder).Last().JobAtStart.Reason!;
+        Assert.Contains("The reviewer-code failed twice.", reason);
+        Assert.Contains(text is null ? "it crashed" : "round-1/review-code.md", reason);
+    }
+
+    /// <summary>The code reviewer fails or writes no verdict, and the security reviewer passes. Only the code reviewer runs again, and it never sees its first file.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RunAsync_ReviewerProblemOnce_RunsOnlyThatReviewerAgainAndKeepsTheRound(bool failedRun)
+    {
+        _runner.Next(SpecWriter, Writes("spec.md", SecuritySpec));
+        _runner.Next(CodeReviewer, (runner, request) =>
+        {
+            runner.WriteInRound(request, "review-code.md", failedRun ? "VERDICT: PASS\n" : "no verdict line\n");
+
+            return Task.FromResult(failedRun ? Failed() : FakeRunner.Ok());
+        });
+        bool firstFileLeft = true;
+        _runner.Next(CodeReviewer, (runner, request) =>
+        {
+            firstFileLeft = File.Exists(RoundFile(1, "review-code.md"));
+            runner.WriteInRound(request, "review-code.md", "VERDICT: PASS\n");
+
+            return Task.FromResult(FakeRunner.Ok());
+        });
+
+        JobRecord job = await Drive(NewStation());
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal(1, job.Round);
+        Assert.Null(job.Reason);
+        Assert.Equal([CodeReviewer, SecurityReviewer], _runner.Roles.Skip(3).Take(2).Order(StringComparer.Ordinal));
+        Assert.Equal([CodeReviewer, SummaryWriter], _runner.Roles.Skip(5));
+        Assert.Equal(2, ReadRunLog().Count(entry => entry.Agent == CodeReviewer));
+        Assert.False(firstFileLeft);
     }
 
     [Fact]
-    public async Task RunAsync_FailedReviewerRun_ReturnsToBuild()
+    public async Task RunAsync_BothReviewersFailOnce_RunBothAgainAtTheSameTime()
     {
+        _runner.Next(SpecWriter, Writes("spec.md", SecuritySpec));
         _runner.Next(CodeReviewer, Returns(Failed()));
+        _runner.Next(SecurityReviewer, Returns(Failed()));
+        TaskCompletionSource codeStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource securityStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        _runner.Next(CodeReviewer, async (runner, request) =>
+        {
+            codeStarted.SetResult();
+            await securityStarted.Task.WaitAsync(Bound);
+            runner.WriteInRound(request, "review-code.md", "VERDICT: PASS\n");
+
+            return FakeRunner.Ok();
+        });
+        _runner.Next(SecurityReviewer, async (runner, request) =>
+        {
+            securityStarted.SetResult();
+            await codeStarted.Task.WaitAsync(Bound);
+            runner.WriteInRound(request, "review-security.md", "VERDICT: PASS\n");
+
+            return FakeRunner.Ok();
+        });
+
+        JobRecord job = await Drive(NewStation());
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal(1, job.Round);
+        Assert.Equal([CodeReviewer, CodeReviewer, SecurityReviewer, SecurityReviewer], _runner.Roles.Skip(3).Take(4).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task RunAsync_OneReviewerAsksForChangesAndTheOtherFails_RunsNoReviewerAgain()
+    {
+        _runner.Next(SpecWriter, Writes("spec.md", SecuritySpec));
+        _runner.Next(CodeReviewer, WritesInRound("review-code.md", "VERDICT: CHANGES\n\nfix it\n"));
+        _runner.Next(SecurityReviewer, Returns(Failed()));
 
         JobRecord job = await Drive(NewStation());
 
         Assert.Equal(2, job.Round);
-        Assert.Contains("it crashed", _runner.Calls.Where(call => call.Role == Builder).Last().JobAtStart.Reason);
+        Assert.Equal([CodeReviewer, SecurityReviewer], _runner.Roles.Skip(3).Take(2).Order(StringComparer.Ordinal));
+        Assert.Equal(Builder, _runner.Roles[5]);
+        string reason = _runner.Calls.Where(call => call.Role == Builder).Last().JobAtStart.Reason!;
+        Assert.Contains("it crashed", reason);
+        Assert.DoesNotContain("twice", reason);
+    }
+
+    [Theory]
+    [InlineData(Verifier, Station.Verify)]
+    [InlineData(CodeReviewer, Station.Review)]
+    public async Task RunAsync_SecondRunHitsALimit_PausesWithNoRoundThenTryAgainContinues(string role, Station station)
+    {
+        _runner.Next(role, Returns(Failed()));
+        _runner.Next(role, Returns(Paused(RunOutcome.SessionLimit)));
+        StationRunner runner = NewStation();
+
+        JobRecord parked = await Drive(runner);
+
+        Assert.Equal(station, parked.Station);
+        Assert.Equal(ParkReason.UsageLimit, parked.ParkedFor);
+        Assert.Equal(1, parked.Round);
+        Assert.Equal(2, _runner.Roles.Count(called => called == role));
+
+        runner.TryAgain(JobId);
+        JobRecord job = await Drive(runner);
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal(1, job.Round);
     }
 
     [Fact]
