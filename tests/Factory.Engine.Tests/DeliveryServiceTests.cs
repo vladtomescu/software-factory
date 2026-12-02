@@ -1175,6 +1175,7 @@ public sealed class DeliveryServiceTests : IDisposable
         _service.Feedback(JobId, "wrong direction");
         Save(Saved with { Station = Station.You });
         File.WriteAllText(JobFile(StationRunner.RunsFileName), "{}\n");
+        File.WriteAllText(JobFile(StationRunner.BaselineGateFileName), "# Baseline gate: failed\n");
         Directory.CreateDirectory(Path.Combine(JobFolder, StationRunner.RoundFolderName(1)));
         await _service.RejectAsync(JobId).WaitAsync(Bound);
 
@@ -1194,6 +1195,8 @@ public sealed class DeliveryServiceTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(JobFolder, StationRunner.RoundFolderName(1))));
         Assert.True(File.Exists(Path.Combine(JobFolder, "retry-1", DeliveryService.FeedbackFileName)));
         Assert.True(Directory.Exists(Path.Combine(JobFolder, "retry-1", StationRunner.RoundFolderName(1))));
+        Assert.False(File.Exists(JobFile(StationRunner.BaselineGateFileName)));
+        Assert.True(File.Exists(Path.Combine(JobFolder, "retry-1", StationRunner.BaselineGateFileName)));
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Enumeration;
 using System.Text;
 using System.Text.Json;
@@ -68,6 +69,7 @@ public sealed class StationRunner
     public const string SpecFileName = "spec.md";
     public const string BuildFileName = "build.md";
     public const string GateFileName = "gate.md";
+    public const string BaselineGateFileName = "baseline-gate.md";
     public const string FailReasonFileName = "fail-reason.md";
     public const string VerifyFileName = "verify.md";
     public const string SummaryFileName = "summary.md";
@@ -96,6 +98,9 @@ public sealed class StationRunner
     private readonly Func<string, CancellationToken, Task<ScriptResult>> _checks;
     private readonly string _commonAgentsFolder;
     private readonly Lock _fileLock = new();
+
+    /// <summary>The commits whose baseline gate passed in this engine process. The host creates one station runner, so all its jobs share them.</summary>
+    private readonly ConcurrentDictionary<string, byte> _passedBaselineCommits = new();
 
     /// <param name="config">The client's settings.</param>
     /// <param name="store">The job folders.</param>
@@ -232,7 +237,7 @@ public sealed class StationRunner
         }
 
         ScriptResult checks = await _checks(_store.GetJobFolder(job.Id), cancellationToken);
-        string log = string.Join('\n', checks.Stdout.Trim(), checks.Stderr.Trim()).Trim();
+        string log = ReadChecksLog(checks);
 
         return checks.Outcome switch
         {
@@ -279,6 +284,15 @@ public sealed class StationRunner
 
     private async Task<JobRecord> RunSpecAsync(JobRecord job, CancellationToken cancellationToken)
     {
+        if (_config.BaselineGate && !job.IsBaselineGateDone)
+        {
+            job = await RunBaselineGateAsync(job, cancellationToken);
+            if (job.ParkedFor is not null)
+            {
+                return job;
+            }
+        }
+
         string role = ModelRouter.SpecWriterRole;
         (job, RunResult result, string output) = await RunAgentAsync(job, role, _router.ModelFor(role, job.Risk), Path.Combine(_store.GetJobFolder(job.Id), SpecFileName), cancellationToken);
         if (result.Outcome != RunOutcome.Succeeded)
@@ -294,6 +308,56 @@ public sealed class StationRunner
             SpecResult.Question => ParkWithQuestion(job, ParkReason.Question, role, ReadSection(output, "Questions", $"The spec writer asked a question. See {SpecFileName}.")),
             _ => await FailRoundAsync(job, $"The {role} wrote no result word in {SpecFileName}.", cancellationToken),
         };
+    }
+
+    /// <summary>Runs the client's checks on the fresh worktree, so a target branch that already fails them never blames the builder. A failure of the work writes <see cref="BaselineGateFileName"/> and parks the job for an answer with the flag set. The answer then goes on to the spec. A pass counts for every later job on the same commit.</summary>
+    private async Task<JobRecord> RunBaselineGateAsync(JobRecord job, CancellationToken cancellationToken)
+    {
+        string? commit = job.WorktreeFolder is null ? null : await ReadHeadCommitAsync(job.WorktreeFolder, cancellationToken);
+        if (commit is not null && _passedBaselineCommits.ContainsKey(commit))
+        {
+            return KeepBaselineGateDone(job);
+        }
+
+        string jobFolder = _store.GetJobFolder(job.Id);
+        ScriptResult checks = await _checks(jobFolder, cancellationToken);
+        switch (checks.Outcome)
+        {
+            case ScriptOutcome.Success:
+                if (commit is not null)
+                {
+                    _passedBaselineCommits.TryAdd(commit, 0);
+                }
+
+                return KeepBaselineGateDone(job);
+            case ScriptOutcome.Failure:
+                string text = $"# Baseline gate: failed\n\n## Summary\n- The target branch fails the client's checks before the job changes anything.\n\n## Log\n\n```text\n{ReadChecksLog(checks)}\n```\n";
+                File.WriteAllText(Path.Combine(jobFolder, BaselineGateFileName), text, new UTF8Encoding(false));
+
+                // The engine tries an environment park again by itself, so the job waits for an answer instead.
+                string question = $"The target branch fails the client's checks before the job changes anything. The log is in {BaselineGateFileName}. Answer to build on it anyway, and say what the job must do about these failures.";
+                AppendQuestions(job, $"## Question: the target branch fails the checks\n\n{question}\n\n");
+
+                return Move(JobStateMachine.RecordBaselineGateDone(job), new JobMove.Park(ParkReason.Question, question));
+            default:
+                return Move(job, new JobMove.Park(ParkReason.Environment, $"The baseline checks could not run (exit code {checks.ExitCode}): {checks.Stderr.Trim()}"));
+        }
+    }
+
+    /// <summary>Returns the commit the worktree stands on, or null when git cannot tell. A fresh worktree stands on the target commit.</summary>
+    private static async Task<string?> ReadHeadCommitAsync(string worktree, CancellationToken cancellationToken)
+    {
+        (string output, string? error) = await Git.RunAsync(worktree, ["rev-parse", "--verify", "HEAD"], cancellationToken);
+
+        return error is null ? output.Trim() : null;
+    }
+
+    private JobRecord KeepBaselineGateDone(JobRecord job)
+    {
+        JobRecord updated = JobStateMachine.RecordBaselineGateDone(job);
+        _store.Save(updated);
+
+        return updated;
     }
 
     private async Task<JobRecord> RunBuildAsync(JobRecord job, CancellationToken cancellationToken)
@@ -770,6 +834,11 @@ public sealed class StationRunner
         {
             _store.AppendText(job.Id, RunsFileName, line);
         }
+    }
+
+    private static string ReadChecksLog(ScriptResult checks)
+    {
+        return string.Join('\n', checks.Stdout.Trim(), checks.Stderr.Trim()).Trim();
     }
 
     private static string DescribeFailure(string role, RunResult result)

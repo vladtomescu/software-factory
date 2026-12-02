@@ -23,6 +23,7 @@ public sealed class StationRunnerTests : IDisposable
     private const string SummaryWriter = "summary-writer";
     private const string ProtectedFile = "protected.props";
     private const string ReadySpec = "# Title\n\n## Rating\nRISK: low\nSURFACES: none\n\nREADY\n";
+    private const string QuestionSpec = "# Title\n\n## Questions\n1. Which page?\n\nQUESTION\n";
     private const string SecuritySpec = "# Title\n\n## Rating\nRISK: high\nSURFACES: ui, security\n\nREADY\n";
     private const string CriteriaSpec = "# Title\n\n## Rating\nRISK: low\nSURFACES: none\n\n## Acceptance criteria\n1. The list shows.\n2. Save keeps the value.\n\nREADY\n";
     private const string ProvenVerify = "# Verify\n\n## Criteria\n1. The list shows: proven\n2. Save keeps the value: proven\n\npassed\n";
@@ -146,13 +147,13 @@ public sealed class StationRunnerTests : IDisposable
         Assert.Equal(0, RunGit("rev-parse", "--verify", "--quiet", "MERGE_HEAD").ExitCode);
     }
 
-    private void NewJob()
+    private void NewJob(string jobId = JobId)
     {
-        _store.Save(new JobRecord { Id = JobId, TicketId = "t1", TicketUrl = "https://tracker.test/t1" });
-        _store.SaveTicket(JobId, "Please do this. " + TicketMarker);
+        _store.Save(new JobRecord { Id = jobId, TicketId = "t1", TicketUrl = "https://tracker.test/t1" });
+        _store.SaveTicket(jobId, "Please do this. " + TicketMarker);
     }
 
-    private ClientConfig Config(int rounds = 3, IReadOnlyList<string>? securityPaths = null)
+    private ClientConfig Config(int rounds = 3, IReadOnlyList<string>? securityPaths = null, bool baselineGate = false)
     {
         Dictionary<string, RoleModel> models = ClientConfig.RequiredRoles.ToDictionary(role => role, _ => new RoleModel("sonnet", "sonnet", "opus"));
 
@@ -169,14 +170,15 @@ public sealed class StationRunnerTests : IDisposable
             DenyRules = ["Read(//x/secrets/**)"],
             ProtectedPaths = [ProtectedFile, "locked/"],
             SecurityPaths = securityPaths ?? [],
+            BaselineGate = baselineGate,
             RepoTargets = new Dictionary<string, string>(),
             DisplayNames = new DisplayNames("ticket", "change"),
         };
     }
 
-    private StationRunner NewStation(int rounds = 3, IReadOnlyList<string>? securityPaths = null)
+    private StationRunner NewStation(int rounds = 3, IReadOnlyList<string>? securityPaths = null, bool baselineGate = false)
     {
-        return new StationRunner(Config(rounds, securityPaths), _store, new JobStateMachine(rounds), _runner, FakePrepare, FakeChecks, _commonAgents);
+        return new StationRunner(Config(rounds, securityPaths, baselineGate), _store, new JobStateMachine(rounds), _runner, FakePrepare, FakeChecks, _commonAgents);
     }
 
     private static ScriptResult Script(int exitCode, string stdout = "", string stderr = "")
@@ -385,6 +387,166 @@ public sealed class StationRunnerTests : IDisposable
         Assert.Equal(Station.You, job.Station);
         Assert.Equal(1, job.Round);
         Assert.Equal([SpecWriter, Builder, Verifier, CodeReviewer, SummaryWriter], _runner.Roles);
+    }
+
+    [Fact]
+    public async Task RunAsync_BaselineGatePasses_RunsTheChecksOnceBeforeTheSpecWriter()
+    {
+        int checksBeforeSpec = -1;
+        _runner.Next(SpecWriter, (runner, request) =>
+        {
+            checksBeforeSpec = _checksCalls.Count;
+            runner.Write(request, "spec.md", ReadySpec);
+
+            return Task.FromResult(FakeRunner.Ok());
+        });
+
+        JobRecord job = await Drive(NewStation(baselineGate: true));
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.True(job.IsBaselineGateDone);
+        Assert.Equal(1, checksBeforeSpec);
+        Assert.Equal([JobFolder, JobFolder], _checksCalls);
+        Assert.False(File.Exists(Path.Combine(JobFolder, StationRunner.BaselineGateFileName)));
+    }
+
+    [Fact]
+    public async Task RunAsync_BaselineGateFails_ParksForAnAnswerWithTheLogAndTheAnswerRunsTheSpecWriterWithNoSecondBaseline()
+    {
+        _checksResults.Enqueue(Script(1, """{"result":"fail"}""", "test X fails on main"));
+        StationRunner station = NewStation(baselineGate: true);
+
+        JobRecord parked = await Drive(station);
+
+        Assert.Equal(Station.Spec, parked.Station);
+        Assert.Equal(ParkReason.Question, parked.ParkedFor);
+        Assert.True(parked.IsBaselineGateDone);
+        Assert.Equal(0, parked.Round);
+        Assert.Contains(StationRunner.BaselineGateFileName, parked.Reason);
+        Assert.Empty(_runner.Calls);
+        string baseline = File.ReadAllText(Path.Combine(JobFolder, StationRunner.BaselineGateFileName));
+        Assert.StartsWith("# Baseline gate: failed", baseline);
+        Assert.Contains("test X fails on main", baseline);
+        Assert.Throws<IllegalJobMoveException>(() => station.TryAgain(JobId));
+
+        station.Answer(JobId, "Build on it. Leave test X alone.");
+        JobRecord job = await Drive(station);
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal([SpecWriter, Builder, Verifier, CodeReviewer, SummaryWriter], _runner.Roles);
+        Assert.Equal(2, _checksCalls.Count);
+        string questions = File.ReadAllText(Path.Combine(JobFolder, StationRunner.QuestionsFileName));
+        Assert.Contains("## Question: the target branch fails the checks", questions);
+        Assert.Contains("Leave test X alone.", questions);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task RunAsync_BaselineGateEnvironmentFailure_ParksWithoutTheFlagAndTryAgainRunsTheBaselineAgain(int exitCode)
+    {
+        _checksResults.Enqueue(Script(exitCode, string.Empty, "Docker is down"));
+        StationRunner station = NewStation(baselineGate: true);
+
+        JobRecord parked = await Drive(station);
+
+        Assert.Equal(Station.Spec, parked.Station);
+        Assert.Equal(ParkReason.Environment, parked.ParkedFor);
+        Assert.False(parked.IsBaselineGateDone);
+        Assert.Contains("Docker is down", parked.Reason);
+        Assert.Empty(_runner.Calls);
+        Assert.False(File.Exists(Path.Combine(JobFolder, StationRunner.BaselineGateFileName)));
+
+        station.TryAgain(JobId);
+        JobRecord job = await Drive(station);
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.True(job.IsBaselineGateDone);
+        Assert.Equal(3, _checksCalls.Count);
+    }
+
+    [Fact]
+    public async Task RunAsync_SecondJobOnAPassedCommit_TakesTheBaselineFromTheCache()
+    {
+        const string secondJob = "job-2";
+        StationRunner station = NewStation(baselineGate: true);
+        await Drive(station);
+        NewJob(secondJob);
+
+        JobRecord job = await station.RunAsync(secondJob).WaitAsync(Bound);
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.True(job.IsBaselineGateDone);
+        Assert.Equal([JobFolder, JobFolder, _store.GetJobFolder(secondJob)], _checksCalls);
+    }
+
+    [Fact]
+    public async Task RunAsync_FailedBaselineGate_IsNeverCached()
+    {
+        const string secondJob = "job-2";
+        _checksResults.Enqueue(Script(1, string.Empty, "test X fails on main"));
+        _runner.Next(SpecWriter, Writes("spec.md", QuestionSpec));
+        StationRunner station = NewStation(baselineGate: true);
+        await Drive(station);
+        NewJob(secondJob);
+
+        JobRecord job = await station.RunAsync(secondJob).WaitAsync(Bound);
+
+        Assert.Equal(ParkReason.Question, job.ParkedFor);
+        Assert.True(job.IsBaselineGateDone);
+        Assert.Equal([JobFolder, _store.GetJobFolder(secondJob)], _checksCalls);
+    }
+
+    [Fact]
+    public async Task RunAsync_GitCannotResolveTheCommit_RunsTheBaselineAndCachesNothing()
+    {
+        const string secondJob = "job-2";
+        string unborn = Path.Combine(_root, "unborn");
+        TestGit.Run(_root, "init", "-q", "-b", "main", unborn);
+        JsonObject prepared = new() { ["worktree"] = unborn, ["branch"] = "main", ["target"] = "main" };
+        _prepareResults.Enqueue(Script(0, prepared.ToJsonString()));
+        _prepareResults.Enqueue(Script(0, prepared.ToJsonString()));
+        _runner.Next(SpecWriter, Writes("spec.md", QuestionSpec));
+        _runner.Next(SpecWriter, Writes("spec.md", QuestionSpec));
+        StationRunner station = NewStation(baselineGate: true);
+        await Drive(station);
+        NewJob(secondJob);
+
+        JobRecord job = await station.RunAsync(secondJob).WaitAsync(Bound);
+
+        Assert.Equal(ParkReason.Question, job.ParkedFor);
+        Assert.True(job.IsBaselineGateDone);
+        Assert.Equal([JobFolder, _store.GetJobFolder(secondJob)], _checksCalls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RunAsync_SpecParksAfterAPassedBaseline_ARestartAndTheReleaseRunNoSecondBaseline(bool question)
+    {
+        _runner.Next(SpecWriter, question ? Writes("spec.md", QuestionSpec) : Returns(Paused(RunOutcome.SessionLimit)));
+
+        JobRecord parked = await Drive(NewStation(baselineGate: true));
+
+        Assert.Equal(Station.Spec, parked.Station);
+        Assert.Equal(question ? ParkReason.Question : ParkReason.UsageLimit, parked.ParkedFor);
+        Assert.Single(_checksCalls);
+
+        StationRunner restarted = NewStation(baselineGate: true);
+        if (question)
+        {
+            restarted.Answer(JobId, "The first page.");
+        }
+        else
+        {
+            restarted.TryAgain(JobId);
+        }
+
+        JobRecord job = await Drive(restarted);
+
+        Assert.Equal(Station.You, job.Station);
+        Assert.Equal([SpecWriter, SpecWriter, Builder, Verifier, CodeReviewer, SummaryWriter], _runner.Roles);
+        Assert.Equal(2, _checksCalls.Count);
     }
 
     [Fact]

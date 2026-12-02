@@ -154,6 +154,12 @@ public sealed class JobStateMachine
         return job with { GateFingerprint = fingerprint };
     }
 
+    /// <summary>Returns the job with its baseline gate done, so the baseline never runs again for it. The flag changes no station, so this is no move.</summary>
+    public static JobRecord RecordBaselineGateDone(JobRecord job)
+    {
+        return job with { IsBaselineGateDone = true };
+    }
+
     /// <summary>Returns the model for the job's current round: a job routed to the step-up's first model steps up to its second after two failed builder rounds in this budget. Rounds the spec writer used do not count.</summary>
     /// <param name="job">The job.</param>
     /// <param name="stepUp">The client's step-up. Null takes <see cref="BuilderStepUp.Default"/>.</param>
@@ -202,7 +208,7 @@ public sealed class JobStateMachine
 
     private static JobRecord Restart(JobRecord job)
     {
-        return job with { Station = Station.Queue, IsRejected = false, WorktreeFolder = null, TargetBranch = null, DeniedCommands = [], AllowedProtectedPaths = [], GateFingerprint = null, Round = 0, SpecRounds = 0, RoutedBuilderModel = null, Risk = null, ChangeUrl = null, ChangeNextStep = null, Reason = null };
+        return job with { Station = Station.Queue, IsRejected = false, WorktreeFolder = null, TargetBranch = null, DeniedCommands = [], AllowedProtectedPaths = [], GateFingerprint = null, IsBaselineGateDone = false, Round = 0, SpecRounds = 0, RoutedBuilderModel = null, Risk = null, ChangeUrl = null, ChangeNextStep = null, Reason = null };
     }
 
     private static bool IsActive(JobRecord job)

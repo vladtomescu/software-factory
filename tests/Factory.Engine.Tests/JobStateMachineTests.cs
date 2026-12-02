@@ -308,7 +308,7 @@ public class JobStateMachineTests
     [Fact]
     public void Apply_FeedbackAtDeliverWithOpenChange_StartsAFreshBudgetAndKeepsTheChange()
     {
-        JobRecord delivered = States["DeliverOpenChange"] with { Round = 3, SpecRounds = 1 };
+        JobRecord delivered = States["DeliverOpenChange"] with { Round = 3, SpecRounds = 1, IsBaselineGateDone = true };
 
         JobRecord moved = _machine.Apply(delivered, new JobMove.Feedback());
 
@@ -751,7 +751,7 @@ public class JobStateMachineTests
     [Fact]
     public void Apply_Retry_RestartsTheRejectedJobFromQueue()
     {
-        JobRecord rejected = States["Rejected"] with { WorktreeFolder = Worktree, TargetBranch = Target, DeniedCommands = ["ssh -V"], Round = 3, SpecRounds = 1, ChangeUrl = "https://host.test/change/1", ChangeNextStep = "Merge it" };
+        JobRecord rejected = States["Rejected"] with { WorktreeFolder = Worktree, TargetBranch = Target, DeniedCommands = ["ssh -V"], Round = 3, SpecRounds = 1, ChangeUrl = "https://host.test/change/1", ChangeNextStep = "Merge it", IsBaselineGateDone = true };
 
         JobRecord retried = _machine.Apply(rejected, new JobMove.Retry());
 

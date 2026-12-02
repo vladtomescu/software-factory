@@ -55,6 +55,9 @@ public sealed record JobRecord
     /// <summary>The worktree's fingerprint at the last gate that passed, or at the Post he repeated after a refusal. Later checks compare the worktree with it. Null means no check, and a builder run, Feedback and Retry clear it.</summary>
     public string? GateFingerprint { get; init; }
 
+    /// <summary>True once the client's checks ran on the job's fresh worktree before its spec and passed or failed the work. That baseline then never runs again for the job. Retry clears it, and Feedback keeps it.</summary>
+    public bool IsBaselineGateDone { get; init; }
+
     /// <summary>True while he keeps the finished job local, on the "Finished, not posted" shelf. It keeps its station at You, its worktree, branch and proofs, and nothing reaches the code host until Post.</summary>
     public bool IsKeptLocal { get; init; }
 

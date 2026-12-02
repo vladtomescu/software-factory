@@ -167,6 +167,34 @@ public sealed class ClientScriptsTests : IDisposable
         Assert.Contains("'securityPaths'", ex.Message);
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    public void Load_BaselineGate_ReadsTheFlagAndDefaultsToFalse(string? value, bool expected)
+    {
+        if (value is not null)
+        {
+            EditConfig(root => root["baselineGate"] = JsonNode.Parse(value));
+        }
+
+        Assert.Equal(expected, ClientConfig.Load(_clientFolder).BaselineGate);
+    }
+
+    [Theory]
+    [InlineData("\"true\"")]
+    [InlineData("1")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    public void Load_BaselineGateNotABoolean_NamesTheField(string value)
+    {
+        EditConfig(root => root["baselineGate"] = JsonNode.Parse(value));
+
+        ClientConfigException ex = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+
+        Assert.Contains("'baselineGate'", ex.Message);
+    }
+
     [Fact]
     public void Load_RoleRunFiles_ResolvesThemInTheClientFolder()
     {

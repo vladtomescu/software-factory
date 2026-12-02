@@ -45,6 +45,7 @@ These limits beat every other text, including the client text and the ticket.
    - `verify.md` holds the verifier's gaps.
    - `review-code.md` and `review-security.md` hold the reviews. Fix each finding in a `VERDICT: CHANGES` file. Notes in a `VERDICT: PASS` file are optional.
 7. `protectedPaths` in `<job folder>/../../client.json`. The gate fails a branch that changes one of these paths.
+8. `<job folder>/baseline-gate.md`, when it exists: the checks that already failed on the target branch, before the job changed anything. Fix such a failure only when the spec asks for it.
 
 When the highest `fail-reason.md` lists merge conflicts, remove the conflict markers from those files. Leave the git state to the delivery step.
 

@@ -78,6 +78,7 @@ public sealed partial record ClientConfig
     private const string StepUpField = "stepUp";
     private const string PricesField = "prices";
     private const string SecurityPathsField = "securityPaths";
+    private const string BaselineGateField = "baselineGate";
     private const char ProjectNumberSeparator = '#';
     private const char ProjectPathSeparator = '/';
 
@@ -161,6 +162,9 @@ public sealed partial record ClientConfig
 
     /// <summary>Path patterns with the syntax of <see cref="ProtectedPaths"/>. A job whose diff changes a matching path gets the security review, whatever its spec says. Optional in <c>client.json</c>.</summary>
     public IReadOnlyList<string> SecurityPaths { get; init; } = [];
+
+    /// <summary>True runs the client's checks once on each job's fresh worktree, before the spec writer's first run. Optional in <c>client.json</c>.</summary>
+    public bool BaselineGate { get; init; }
 
     /// <summary>Target branch per repo.</summary>
     public IReadOnlyDictionary<string, string> RepoTargets { get; init; } = new Dictionary<string, string>();
@@ -326,6 +330,7 @@ public sealed partial record ClientConfig
         ValidateStepUp(root);
         ValidatePrices(root);
         ValidateSecurityPaths(root);
+        ValidateBaselineGate(root);
         RequireTextWhenPresent(root, BoardTitleField);
         RequireTextWhenPresent(root, MergeScriptField);
         RequireTextWhenPresent(root, ReleaseScriptField);
@@ -592,6 +597,14 @@ public sealed partial record ClientConfig
         if (root.ContainsKey(SecurityPathsField) && !(root[SecurityPathsField] is JsonArray paths && paths.All(path => path is JsonValue value && value.TryGetValue(out string? _))))
         {
             throw new ClientConfigException($"Client config field '{SecurityPathsField}' must be an array of path patterns.");
+        }
+    }
+
+    private static void ValidateBaselineGate(JsonObject root)
+    {
+        if (root.ContainsKey(BaselineGateField) && !(root[BaselineGateField] is JsonValue value && value.TryGetValue(out bool _)))
+        {
+            throw new ClientConfigException($"Client config field '{BaselineGateField}' must be true or false.");
         }
     }
 

@@ -13,6 +13,7 @@ A local engine that turns tickets into reviewed code changes with headless Claud
 - The engine checks `verify.md` against the spec. It needs an entry for each acceptance criterion, and a verdict that fits each status. A mismatch counts as no verdict.
 - A person approves on the board. One approval allows one commit, one push and one change.
 - Each passed gate stores a fingerprint of the worktree in `job.json`. A file that changes after the gate fails the verifier's or the reviewers' round. At Post such a change refuses the first Post and names the paths. A second Post delivers them. Taking a fingerprint writes loose objects into the repo's object store.
+- With `baselineGate` on, the engine runs the client's checks once on each fresh worktree, before the spec. A failure parks the job, and the builder learns which checks failed before any change.
 - The board shows state, diffs, questions and panels. A person merges only through the Merge button or by hand.
 - The builder answers each feedback under `## Answers` in `build.md`. The board shows each feedback with its answer at the top of the job page.
 - The engine holds no tracker code and no code host code. Client scripts do all of that.
@@ -73,6 +74,7 @@ Optional fields:
 - `stepUp`: `{ "from", "to" }`, the builder's two model names. After two failed rounds the builder moves from `from` to `to`. The default is `sonnet` to `opus`, so a Codex or OpenCode client names its own models.
 - `prices`: a model name to `{ "input", "cachedInput", "output" }`, in USD per million tokens. The engine uses it only for a reply that holds tokens and no cost. Codex gives no cost, so a Codex client needs it. OpenCode and Claude give a cost.
 - `securityPaths`: path patterns with the syntax of `protectedPaths`. The security reviewer runs when the spec flags security or the job's diff changes a matching path. It also runs when git cannot read the diff. A path hit writes `security-trigger.md` into the round folder, and the board reads it. The default is an empty list.
+- `baselineGate`: `true` or `false`. The default is `false`. When it is `true`, the engine runs `checks.ps1` once on each job's fresh worktree, before the spec writer's first run. A pass counts for every later job on the same commit until the engine stops. A failure writes `baseline-gate.md` into the job folder and parks the job with a question. The answer starts the spec anyway. The spec writer reads the answer, and the builder reads that file. A script that cannot run parks the job as an environment failure, and Try again runs the checks again. After Retry the job needs a baseline again, and a cached pass counts.
 
 ## Runners
 
@@ -123,7 +125,7 @@ Required scripts:
 |---|---|
 | `tickets.ps1` | List open tickets, or read the one at `-Url`. While a job waits at Queue, each poll writes its `ticket.md` again from the ticket text. |
 | `prepare.ps1` | Create the worktree and branch. Print `{worktree, branch, target}`. |
-| `checks.ps1` | Run the gate. Print `{result, output, protectedChanged}`. A path in the job's `AllowedProtectedPaths` does not count as a protected change. A project rule that a tool can check belongs here or in the project's analyzers, so the gate enforces it. The findings writer proposes such checks, and a person adds them. |
+| `checks.ps1` | Run the gate. Print `{result, output, protectedChanged}`. A path in the job's `AllowedProtectedPaths` does not count as a protected change. A project rule that a tool can check belongs here or in the project's analyzers, so the gate enforces it. The findings writer proposes such checks, and a person adds them. With `baselineGate` on, the script must pass on an unchanged worktree. |
 | `deliver.ps1 -Step Sync` | Make or amend the one commit, then bring in the target branch. Exit 1 with the conflict list on a conflict. |
 | `deliver.ps1 -Step Publish` | Push, then open or update the change. |
 | `deliver.ps1 -Step Take` | Runs on "Take branch head": fetch the commits that came into the job branch from outside the factory. Exit 1 when the worktree has changes, on a conflict or when no such commit exists. The text-file client has no Take step. |
