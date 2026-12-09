@@ -48,7 +48,6 @@ public static class DiffReader
                 break;
             }
 
-            // A new folder that is a repo of its own has no file diff, so its name stands in.
             if (path.EndsWith('/'))
             {
                 text += $"diff --git a/{path} b/{path}\nnew folder with its own repo\n";

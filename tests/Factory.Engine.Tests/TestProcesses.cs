@@ -25,7 +25,6 @@ internal static class TestProcesses
             }
             catch (IOException)
             {
-                // The writer still holds the file.
             }
 
             await Task.Delay(50, bound.Token);
@@ -77,7 +76,6 @@ internal static class TestProcesses
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            // Already gone.
         }
     }
 }

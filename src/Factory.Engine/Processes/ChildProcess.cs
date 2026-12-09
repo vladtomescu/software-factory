@@ -117,7 +117,6 @@ public static class ChildProcess
         }
         catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or AggregateException)
         {
-            // The process is gone or Windows refuses: the wait after the kill stays bounded either way.
         }
     }
 
@@ -181,7 +180,6 @@ public static class ChildProcess
             }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException)
             {
-                // The run returned and closed the pipe while this read still waited.
             }
         }
     }

@@ -48,7 +48,6 @@ public sealed class RefreshTests : IDisposable
             @{ released = $false } | ConvertTo-Json -Compress
             """);
 
-        // The jobs exist before the engine starts, so its first pass reads them and every later read comes from a Refresh.
         JobStore store = new(_jobsFolder);
         store.SaveTicket(MergedJobId, $"{MergedJobId}: Merged");
         store.Save(new JobRecord { Id = MergedJobId, TicketId = MergedJobId, TicketUrl = "https://tracker.test/m", Station = Station.Merged, ChangeUrl = "https://code.test/change/1" });
@@ -157,7 +156,6 @@ public sealed class RefreshTests : IDisposable
     {
         Assert.True(await WaitUntilAsync(() => CountCalls("tickets") >= 1 && CountCalls("change") >= 1 && CountCalls("release") >= 1), "The engine's first pass never read all three.");
 
-        // The first pass's own reads may still run, so they end before a test takes its baseline.
         Assert.True(await WaitUntilAsync(() => ReadsEnded("tickets") && ReadsEnded("change") && ReadsEnded("release")), "The engine's first pass never ended its reads.");
         Assert.False((await GetStateAsync()).GetProperty("isRefreshing").GetBoolean());
     }

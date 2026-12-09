@@ -18,7 +18,6 @@ public static class WorktreeFingerprint
     /// <summary>Takes the worktree's fingerprint. It works during an open merge with conflicts: the copy takes each conflicted file as it stands.</summary>
     public static async Task<FingerprintResult> TakeAsync(string worktree, CancellationToken cancellationToken = default)
     {
-        // A job's worktree is a linked worktree, so its index lives in the main repo's git folder.
         (string indexPath, string? pathError) = await Git.RunAsync(worktree, ["rev-parse", "--git-path", "index"], cancellationToken);
         if (pathError is not null)
         {

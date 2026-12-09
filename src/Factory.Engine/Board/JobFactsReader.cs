@@ -174,7 +174,6 @@ public static partial class JobFactsReader
             }
             catch (JsonException)
             {
-                // A line cut short by a crash counts as nothing.
             }
         }
 

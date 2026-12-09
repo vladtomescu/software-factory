@@ -41,7 +41,6 @@ public sealed class PricedRunnerTests
     {
         RunResult result = PricedRunner.AddMissingCost(Reply(cost: 0), Price);
 
-        // 1.5 million input tokens at 2, 2 million cached at 0.5 and 0.1 million output at 10.
         Assert.Equal(5m, result.EstimatedCostUsd);
     }
 

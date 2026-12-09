@@ -1,6 +1,4 @@
 #Requires -Version 7
-# Removes the job's worktree, branch and scratch repo. A merged job also marks its ticket as done.
-# Prints {"removed": true, "ticketDone": true|false}.
 param([Parameter(Mandatory)][string]$JobFolder)
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'common.ps1')

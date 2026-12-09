@@ -280,7 +280,6 @@ public sealed class QueueService
         }
         else if (job.ParkedFor == ParkReason.Blocker && !job.OpenBlockers.SequenceEqual(ticket.OpenBlockers))
         {
-            // One of several blockers finished: the job parks again at once, so its reason names only the open ones.
             _store.Save(_machine.Apply(_machine.Apply(job, new JobMove.BlockersDone()), ParkForBlockers(ticket)));
         }
     }

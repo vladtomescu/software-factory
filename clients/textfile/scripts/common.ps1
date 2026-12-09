@@ -1,5 +1,4 @@
 #Requires -Version 7
-# Helpers shared by the client scripts. Dot-source this file after the param block.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -32,13 +31,11 @@ function Invoke-GitChecked {
     $result.Output
 }
 
-# -InputObject keeps a list a list: through the pipeline an empty list prints nothing, and one item loses its brackets.
 function Write-Json {
     param([Parameter(Mandatory)]$Value)
     ConvertTo-Json -InputObject $Value -Compress -Depth 6
 }
 
-# Runs a script body. A thrown error is an environment failure: message on stderr, exit code 2.
 function Invoke-Script {
     param([Parameter(Mandatory)][scriptblock]$Body)
     try {

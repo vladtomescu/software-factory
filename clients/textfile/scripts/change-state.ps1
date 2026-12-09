@@ -1,7 +1,4 @@
 #Requires -Version 7
-# Prints {"state": "open|merged|closed", "targetMoved": true|false}.
-# <job folder>/change-state.txt holding open, merged or closed sets the state by hand.
-# Without it the change is merged once the job branch is part of the target branch.
 param([Parameter(Mandatory)][string]$JobFolder)
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'common.ps1')

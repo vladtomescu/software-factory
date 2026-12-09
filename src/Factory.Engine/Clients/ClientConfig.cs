@@ -249,7 +249,6 @@ public sealed partial record ClientConfig
             throw new ClientConfigException($"Client config field 'rootFolder' names a folder that does not exist: {rootFolder}");
         }
 
-        // Project paths ignore case, as the tracker's paths do.
         Dictionary<string, string> projectNames = new(StringComparer.OrdinalIgnoreCase);
         foreach ((string path, string name) in config.ProjectNames)
         {

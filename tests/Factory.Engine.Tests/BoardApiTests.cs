@@ -61,7 +61,6 @@ public sealed class BoardWebFactory : WebApplicationFactory<Program>
 
         IHost host = base.CreateHost(builder);
 
-        // The program starts the loop on its own thread once the host runs. A stop before that start would miss the loop.
         _engine = host.Services.GetRequiredService<FactoryHost>();
         _panels = host.Services.GetRequiredService<PanelService>();
         Assert.True(SpinWait.SpinUntil(() => _engine.ExecuteTask is not null, TestProcesses.Bound), "The program never started the loop.");
@@ -126,7 +125,6 @@ public sealed class ProgramPanelStartTests
         PanelService panels = factory.Services.GetRequiredService<PanelService>();
         PanelConfig panel = factory.Services.GetRequiredService<ClientConfig>().Panels[0];
 
-        // The factory returns once the loop runs, and the program's next step is the panel start.
         await Task.Delay(TimeSpan.FromSeconds(2));
 
         Assert.False(panels.GetStatus(panel).IsRunning);

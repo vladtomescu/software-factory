@@ -1,7 +1,5 @@
 'use strict';
 
-// Shared formatting for agent-written text: panel files and the questions agents ask him.
-// Every piece of text goes in through textContent, never as markup.
 (() => {
   const HEADING = /^(#{1,6})\s+(.*)$/;
   const LIST_ITEM = /^(\s*)(?:[-*]|(\d+)[.)])\s+(.*)$/;
@@ -9,7 +7,6 @@
 
   const { element } = window.board;
 
-  // Inline code longer than this reads as a command, so it gets its own block.
   const LONG_CODE_CHARACTERS = 60;
 
   function plainCode(code) {
@@ -64,7 +61,6 @@
     const topLevel = sectionLevel(lines);
     let target = root;
     let paragraph = [];
-    // The lists still open, from the outermost to the innermost. An item's indentation picks its list, so a sub-item never ends the list above it.
     let lists = [];
     let code = null;
 

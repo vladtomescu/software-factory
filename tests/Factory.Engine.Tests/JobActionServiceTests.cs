@@ -808,7 +808,6 @@ public sealed class JobActionServiceTests : IDisposable
         Assert.Contains("stuck", log.ToString());
         Assert.DoesNotContain("job-other", log.ToString());
 
-        // The next engine's person-pressed Stop clears the marker.
         File.WriteAllText(Path.Combine(config.ClientFolder, "actions", "stop.ps1"), StopScript);
         await host.Actions.StopAsync(JobId, action).WaitAsync(Bound);
         Assert.False(File.Exists(Path.Combine(jobFolder, MarkerFile)));

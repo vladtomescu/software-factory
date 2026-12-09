@@ -250,7 +250,6 @@ public sealed class OpenCodeRunner : IAgentRunner
         switch (tool.ToUpperInvariant())
         {
             case "READ" when argument.Length == 0:
-                // Claude's plain Read reads any path, also the job folder outside the worktree, and searches.
                 yield return ("read", Everything, Allow);
                 yield return ("glob", Everything, Allow);
                 yield return ("grep", Everything, Allow);

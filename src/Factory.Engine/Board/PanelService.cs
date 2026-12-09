@@ -101,7 +101,6 @@ public sealed class PanelService : IAsyncDisposable
             }
             catch (InvalidOperationException)
             {
-                // A run that is going already makes the file.
             }
         }
     }
@@ -345,7 +344,6 @@ public sealed class PanelService : IAsyncDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            // An unreadable record only hides the last run, and the next run writes a new one.
             return null;
         }
     }
@@ -362,7 +360,6 @@ public sealed class PanelService : IAsyncDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // The board still shows the record from memory until the engine restarts.
             DeleteQuietly(temporary);
         }
     }
@@ -396,7 +393,6 @@ public sealed class PanelService : IAsyncDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // A staging file left behind is replaced by the next run.
         }
     }
 }

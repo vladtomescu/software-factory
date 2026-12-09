@@ -208,7 +208,6 @@ public static class RoundSteps
                 return null;
             }
 
-            // As the station runner decides from the spec: a job without a spec fails closed and gets the security review. The trigger file covers a review that the paths ask for.
             string specFile = Path.Combine(jobFolder, StationRunner.SpecFileName);
             bool security = !File.Exists(specFile) || AgentOutcome.ParseSpec(JobFactsReader.ReadText(specFile)).Security;
 

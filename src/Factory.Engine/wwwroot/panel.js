@@ -1,7 +1,5 @@
 'use strict';
 
-// The panel page. A link in the top row sets the page address to #panel/<name>, and this file shows that panel in place of the board.
-// The text of a panel's file goes in as text nodes, never as markup, because an agent wrote it. Headings, lists and code blocks get plain formatting built from elements.
 (() => {
   const POLL_MILLISECONDS = 3000;
   const HASH_PREFIX = '#panel/';
@@ -105,7 +103,6 @@
     try {
       await load();
     } catch {
-      // The board's own poll shows the banner when the engine is gone, and the page keeps the last known state.
     }
     if (panelName !== null) pollTimer = setTimeout(poll, POLL_MILLISECONDS);
   }

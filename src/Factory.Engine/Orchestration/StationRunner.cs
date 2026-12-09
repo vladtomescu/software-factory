@@ -304,7 +304,6 @@ public sealed class StationRunner
         string specFile = Path.Combine(_store.GetJobFolder(job.Id), SpecFileName);
         if (job.SpecApproval == SpecApproval.Approved)
         {
-            // A second spec writer run could change the approved spec. So the build starts from the file as it stands.
             SpecOutcome approved = AgentOutcome.ParseSpec(File.Exists(specFile) ? await File.ReadAllTextAsync(specFile, cancellationToken) : string.Empty);
             if (approved.Result == SpecResult.Ready)
             {
@@ -380,7 +379,6 @@ public sealed class StationRunner
                 string text = $"# Baseline gate: failed\n\n## Summary\n- The target branch fails the client's checks before the job changes anything.\n\n## Log\n\n```text\n{ReadChecksLog(checks)}\n```\n";
                 File.WriteAllText(Path.Combine(jobFolder, BaselineGateFileName), text, new UTF8Encoding(false));
 
-                // The engine tries an environment park again by itself, so the job waits for an answer instead.
                 string question = $"The target branch fails the client's checks before the job changes anything. The log is in {BaselineGateFileName}. Answer to build on it anyway, and say what the job must do about these failures.";
                 AppendQuestions(job, $"## Question: the target branch fails the checks\n\n{question}\n\n");
 
@@ -447,9 +445,6 @@ public sealed class StationRunner
         string spec = File.Exists(specFile) ? await File.ReadAllTextAsync(specFile, cancellationToken) : string.Empty;
         (job, RunResult result, string output) = await RunAgentAsync(job, role, model, outputFile, cancellationToken);
 
-        // The builder cannot fix a verifier problem, so the verifier runs once more before it costs a round.
-        // A file whose entries do not match the spec or the verdict counts as a file with no verdict.
-        // The engine deletes the first run's file, so the board shows the second run as running.
         if (!result.PausesJob && (result.Outcome != RunOutcome.Succeeded || AgentOutcome.ParseVerify(output) == VerifyVerdict.Missing || AgentOutcome.FindVerifyMismatch(output, spec) is not null))
         {
             File.Delete(outputFile);
@@ -497,8 +492,6 @@ public sealed class StationRunner
             return Pause(job, finished[pausedAt].Result);
         }
 
-        // The builder cannot fix a reviewer problem, so the reviewer runs once more. A review that asks for changes fails the round anyway.
-        // The engine deletes the first run's file, as for the verifier.
         bool asksForChanges = finished.Any(run => AgentOutcome.ParseReview(run.Output) == ReviewVerdict.Changes);
         int[] again = asksForChanges ? [] : Enumerable.Range(0, finished.Length).Where(index => finished[index].Result.Outcome != RunOutcome.Succeeded || AgentOutcome.ParseReview(finished[index].Output) == ReviewVerdict.Missing).ToArray();
         if (again.Length > 0)
@@ -522,7 +515,6 @@ public sealed class StationRunner
             }
         }
 
-        // A person can change the worktree while the job is parked at Review, so the reason blames no reviewer.
         if (await StopForWorktreeChangeAsync(job, "review", "The worktree changed between the gate and the end of the review", cancellationToken) is { } stopped)
         {
             return stopped;
@@ -544,7 +536,6 @@ public sealed class StationRunner
             return await FailRoundAsync(job, $"The review asks for changes. See {string.Join(", ", asking)}.", cancellationToken);
         }
 
-        // Every reviewer without a verdict here ran twice, because the first pass asked for no changes.
         ReviewerAssignment[] silent = reviewers.Where((_, index) => verdicts[index] == ReviewVerdict.Missing).ToArray();
         if (silent.Length > 0)
         {
@@ -554,7 +545,6 @@ public sealed class StationRunner
             return await FailRoundAsync(job, FailedTwice(roles, $"No verdict on the first line of {files}."), cancellationToken);
         }
 
-        // The builder cannot fix a summary problem, so it gets one more run and never costs a round.
         SummaryRun summary = await RunSummaryWriterAsync(job, cancellationToken);
         if (summary.Problem is not null)
         {

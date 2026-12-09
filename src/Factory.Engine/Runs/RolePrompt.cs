@@ -127,7 +127,6 @@ public static partial class RolePrompt
             return (string.Empty, listError);
         }
 
-        // An entry reads "<mode> <type> <object>\t<name>". No entry, or a folder of that name, means no file.
         if (entry.Split('\t')[0].Split(' ') is not [_, "blob", string blob])
         {
             return (string.Empty, null);
@@ -135,7 +134,6 @@ public static partial class RolePrompt
 
         (string text, string? readError) = await Git.RunAsync(worktreeFolder, ["cat-file", "blob", blob], cancellationToken);
 
-        // File.ReadAllText drops a byte order mark, and git output keeps it.
         return (text.TrimStart(ByteOrderMark), readError);
     }
 

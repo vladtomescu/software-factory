@@ -321,7 +321,6 @@ public sealed class FactoryHost : BackgroundService
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // The engine stops, and the job stays at its station.
         }
         catch (Exception ex)
         {

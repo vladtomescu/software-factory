@@ -408,7 +408,6 @@ public sealed class DeliveryService
                 throw new JobActionRefusedException(DescribeTakeRefusal(take));
             }
 
-            // He reviews the taken commits at You, so they must not refuse his next Post. A fingerprint git cannot take means no check.
             string worktree = job.WorktreeFolder ?? throw new InvalidOperationException($"Job {jobId} has no worktree.");
             FingerprintResult fingerprint = await WorktreeFingerprint.TakeAsync(worktree, cancellationToken);
             JobRecord moved = MoveWithFingerprint(jobId, new JobMove.BranchTaken(DescribeTakenCommits(take)), fingerprint.Error is null ? fingerprint.Fingerprint : null);

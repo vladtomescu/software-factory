@@ -37,7 +37,6 @@ catch (ClientConfigException ex)
     return FailedStart;
 }
 
-// The content root is the current folder, so the board's files come from next to the program.
 WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = engineArguments.Settings,
@@ -46,7 +45,6 @@ WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationO
 builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, config.Port));
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
-// The host stays out of the hosted services: the program starts its loop itself, after the port is taken.
 builder.Services.AddSingleton(config);
 builder.Services.AddSingleton(factory);
 builder.Services.AddSingleton(panels);
@@ -54,11 +52,9 @@ builder.Services.AddSingleton(panels);
 WebApplication app = builder.Build();
 app.UseOriginGuard();
 app.UseDefaultFiles();
-// The page stays open all day, so the browser must ask for a newer script after each engine restart.
 app.UseStaticFiles(new StaticFileOptions { OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache" });
 app.MapBoardApi();
 
-// The port comes first: a second instance of a client fails here, before it can touch a job.
 try
 {
     await app.StartAsync();
@@ -72,7 +68,6 @@ catch (IOException ex)
 
 await factory.StartAsync(CancellationToken.None);
 
-// A panel without a file for today gets one run now. A test passes --no-panel-start to keep its panel runs its own.
 if (!engineArguments.NoPanelStart)
 {
     panels.StartMissing();
@@ -84,7 +79,6 @@ await panels.DisposeAsync();
 
 return 0;
 
-// ClientConfig.Runners lists the runners a client can name, so the last arm guards a name added there and not here.
 static IAgentRunner BuildRunner(ClientConfig config, IConfiguration arguments)
 {
     return config.Runner switch

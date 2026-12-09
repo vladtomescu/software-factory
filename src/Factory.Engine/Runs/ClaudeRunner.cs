@@ -209,7 +209,6 @@ public sealed class ClaudeRunner : IAgentRunner
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // A prompt file left behind in the job folder does no harm.
         }
     }
 

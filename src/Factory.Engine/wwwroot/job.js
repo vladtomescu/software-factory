@@ -1,7 +1,5 @@
 'use strict';
 
-// The job view. A card's link sets the page address to #job/<id>, and this file shows that job in place of the board.
-// All text from a job's files goes in as text, never as markup, because agents and ticket authors wrote it.
 (() => {
   const POLL_MILLISECONDS = 3000;
   const HASH_PREFIX = '#job/';
@@ -28,7 +26,6 @@
   const LONG_DIFF_LINES = 2000;
   const OPEN_STATE_STORE = 'factory-board-open-parts';
 
-  // The engine's limits. The engine closes a body too large for these, so the page refuses such a paste itself.
   const MAX_IMAGES = 10;
   const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
@@ -62,8 +59,6 @@
     return jobPath(jobId, `/files/${name.split('/').map(encodeURIComponent).join('/')}`);
   }
 
-  // Which parts stay open. The browser may refuse its storage, and the parts then keep their state only until the page reloads.
-
   function readOpenState() {
     try {
       return new Map(JSON.parse(localStorage.getItem(OPEN_STATE_STORE)) ?? []);
@@ -77,11 +72,8 @@
     try {
       localStorage.setItem(OPEN_STATE_STORE, JSON.stringify([...openState]));
     } catch {
-      // The choice still holds in memory.
     }
   }
-
-  // Reading the job's files
 
   async function readFileTexts(jobId, files) {
     const texts = new Map();
@@ -119,8 +111,6 @@
   function verifyFileName(round) {
     return round === null ? null : `round-${round}/verify.md`;
   }
-
-  // Reading the agents' text
 
   function withoutResultWord(lines) {
     const kept = [...lines];
@@ -198,13 +188,10 @@
         const commands = [...new Set((run.deniedCalls ?? []).map(call => call.command))];
         if (commands.length > 0) runs.push({ agent: run.agent, round: run.round, commands });
       } catch {
-        // A line the engine is writing at this moment. The next read has it whole.
       }
     }
     return runs;
   }
-
-  // What has proof
 
   function countProof(criteria) {
     const proven = criteria.filter(item => item.status === 'proven').length;
@@ -260,8 +247,6 @@
       if (slot && criteria.length > 0) slot.replaceChildren(element('p', 'proof-line', proofText(criteria, false)));
     }));
   }
-
-  // Building blocks
 
   function note(text) {
     return element('p', 'job-note', text);
@@ -537,8 +522,6 @@
     return element('span', 'job-output-text', String(value));
   }
 
-  // Actions
-
   async function act(node, action) {
     viewError = null;
     node.disabled = true;
@@ -656,8 +639,6 @@
     const label = `Open ${names().change}`;
     return isWebAddress(job.changeUrl) ? externalLink(job.changeUrl, label, 'button open-button change-link') : element('p', 'job-text', job.changeUrl);
   }
-
-  // What waits on the reader
 
   /** At Deliver the same part reads "Send back", because the change already went out and stays open. */
   function feedbackPart(job, { label = 'Feedback', sendLabel = 'Send feedback', explanation = 'Feedback returns the job to Build with a fresh round budget.', isStarting = false } = {}) {
@@ -884,8 +865,6 @@
     panel.append(...panelAlerts(job), ...(atYou ? decisionAtYou(detail, delivery) : decisionElsewhere(detail)));
     return panel;
   }
-
-  // What the reader reads
 
   /** The ticket text without the quote marks the engine added and without the first line, which the page title already shows. */
   function ticketPlainText(job, text) {
@@ -1219,8 +1198,6 @@
     }));
   }
 
-  // The page
-
   function jobHeader(job, criteria) {
     const header = element('header', 'job-head');
     const facts = element('p', 'job-facts');
@@ -1329,7 +1306,6 @@
     try {
       await load();
     } catch {
-      // The board's own poll shows the banner when the engine is gone, and the page keeps the last known state.
     }
     if (viewedJobId !== null) pollTimer = setTimeout(poll, POLL_MILLISECONDS);
   }
@@ -1375,14 +1351,12 @@
       .job-layout { display: grid; grid-template-columns: minmax(0, 1fr) 500px; gap: 44px; align-items: start; }
       .reading { grid-column: 1; grid-row: 1; min-width: 0; border-bottom: 1px solid var(--line); }
 
-      /* Accordion: text on the floor itself, so the panel is the only raised thing. */
       .part { border-top: 1px solid var(--line); }
       .part > summary {
         position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px;
         padding: 13px 28px 13px 0; list-style: none; cursor: pointer;
       }
       .part > summary::-webkit-details-marker { display: none; }
-      /* The arrow points down when closed and up when open. */
       .part > summary::after {
         content: ""; position: absolute; top: 21px; right: 6px; width: 9px; height: 9px;
         border-right: 2px solid var(--dust); border-bottom: 2px solid var(--dust); transform: rotate(45deg);
@@ -1432,7 +1406,6 @@
       }
       .panel .command { background: var(--night); }
 
-      /* A command with a copy button at its top right. It wraps, so it never scrolls the page sideways. */
       .code-block { position: relative; border: 1px solid var(--line); border-radius: 8px; background: var(--night); }
       .code-block-text {
         margin: 0; padding: 12px 46px 12px 14px;
@@ -1476,7 +1449,6 @@
       .job-diff-hunk { background: var(--raised); color: var(--dust); }
       .job-diff-meta { background: var(--raised); font-weight: 600; }
 
-      /* The decision panel. Its bottom padding moves to its last part, because the Post row must reach the bottom edge to stick there. */
       .panel {
         grid-column: 2; grid-row: 1; position: sticky; top: 14px; max-height: calc(100vh - 28px); overflow-y: auto;
         padding: 18px 18px 0; border: 1px solid var(--line); border-radius: 14px; background: var(--floor);
@@ -1492,7 +1464,6 @@
       .open-button { border-color: var(--accent-line); color: var(--accent); }
       .change-link { display: flex; width: fit-content; }
       .run-state { flex: 1 1 auto; font-weight: 600; font-size: 15px; }
-      /* A starting check pulses gently, and a running one is green with a small dot. */
       .run-state.starting { animation: run-starting 2s ease-in-out infinite; }
       @keyframes run-starting { 50% { opacity: .45; } }
       .run-state.running { color: var(--proof); }

@@ -1,7 +1,4 @@
 #Requires -Version 7
-# Lists the open tickets in ../tickets, or returns the one ticket at -Url (exit 1 when refused).
-# A ticket file <id>.md holds a title line "# <title>", optional lines "Start: auto|manual" and
-# "Blocked by: <id>[, <id>]", then the text. A file <id>.done marks the ticket as finished.
 param([string]$Url)
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'common.ps1')

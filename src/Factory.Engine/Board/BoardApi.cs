@@ -350,7 +350,6 @@ public static class BoardApi
             }
             catch (IOException)
             {
-                // The run moves its file in at this moment, and the next poll reads it.
             }
         }
 
@@ -584,7 +583,6 @@ public static class BoardApi
         path = string.Empty;
         refusal = null;
 
-        // Kestrel keeps an encoded slash as it is, so the name is decoded here and checked once, in its final form.
         string name = Uri.UnescapeDataString(routeName);
 
         string[] segments = name.Split('/');

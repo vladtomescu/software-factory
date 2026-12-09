@@ -8,7 +8,6 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
-  /* Neutral dark greys for a page that stays open all day. The clay accent always means "this waits on you". */
   :root {
     color-scheme: dark;
     --night: #181818;
@@ -73,7 +72,6 @@
 
   button, input, textarea { font: inherit; color: inherit; }
 
-  /* The top row */
   .masthead {
     display: flex;
     flex-wrap: wrap;
@@ -124,7 +122,6 @@
 
   .start-error { flex-basis: 100%; color: var(--alarm); font-weight: 600; text-align: right; overflow-wrap: anywhere; }
 
-  /* Each client panel has a link in the top row, to its own page. */
   .panel-links { display: flex; flex-wrap: wrap; gap: 8px 10px; }
 
   .panel-links:empty { display: none; }
@@ -144,12 +141,10 @@
 
   .panel-link:hover { background: var(--raised); border-color: var(--dust); }
 
-  /* A paused queue shows as a quiet outlined tag beside its button, never a fill. */
   .queue-control { display: flex; align-items: center; gap: 10px; }
 
   .queue-state { padding: 4px 10px; border: 1px dashed var(--calm); border-radius: 8px; color: var(--calm); font-size: 14px; white-space: nowrap; }
 
-  /* The job view and a panel page show only the way home in the top row. */
   .in-job .gauges, .in-job .start-form, .in-job .panel-links, .in-job .queue-control { display: none; }
 
   .button {
@@ -189,10 +184,8 @@
 
   main { padding: 0 20px 48px; }
 
-  /* The line */
   .line { display: flex; align-items: stretch; }
 
-  /* Every station takes the same width on a wide screen, with or without jobs. */
   .station { flex: 1 1 0; min-width: 0; padding: 0 8px; }
 
   .station-head {
@@ -208,7 +201,6 @@
     font: 600 18px/1.2 var(--display);
   }
 
-  /* One stop on the rail, with the job count beside it. */
   .station-head::before {
     content: "";
     position: absolute;
@@ -229,7 +221,6 @@
 
   .bay-note { margin-bottom: 12px; color: var(--dust); font-size: 14px; }
 
-  /* A thin frame while a job waits at You. Its border plus padding equal the other stations' padding, so it keeps the same width. Its top border lies on the rail. */
   .station-you.has-jobs {
     align-self: flex-start;
     padding: 0 7px 8px;
@@ -276,21 +267,18 @@
 
   a.card-title:hover { text-decoration: underline; }
 
-  /* The whole card opens the job. Anything else that takes a click sits above this layer. */
   a.card-title::after { content: ""; position: absolute; inset: 0; }
 
   .card-above { position: relative; z-index: 1; align-self: flex-start; }
 
   .card-ticket, .card-facts { color: var(--dust); overflow-wrap: anywhere; }
 
-  /* The project tag stays calm: a thin outline and no fill. */
   .card-tag-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; font-weight: 500; line-height: 1.3; color: var(--dust); }
 
   .project-tag { display: inline-flex; align-items: center; min-height: 22px; padding: 0 7px; border: 1px solid var(--line); border-radius: 4px; line-height: 1; overflow-wrap: anywhere; }
 
   .card-number { display: inline-flex; align-items: center; min-height: 22px; font-size: 15px; line-height: 1; font-variant-numeric: tabular-nums; color: var(--work); }
 
-  /* One row when the card has room; two aligned pairs (Risk, Size / Time, Cost) in a narrow card. */
   .facts-box { container-type: inline-size; }
   .facts-strip { display: grid; grid-template-columns: auto auto 1fr auto; row-gap: 8px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
   .fact { display: flex; flex-direction: column; gap: 2px; padding: 0 10px; border-left: 1px solid var(--line); }
@@ -311,7 +299,6 @@
 
   .card-facts { display: flex; flex-wrap: wrap; gap: 0 12px; }
 
-  /* An agent or a script works on the job. The label pulses slowly, and a job that waits keeps plain text. */
   .working-label { font-weight: 600; color: var(--work); animation: working-label 2s ease-in-out infinite; }
 
   @keyframes working-label { 50% { opacity: .5; } }
@@ -351,7 +338,6 @@
     .working-label { animation: none; }
   }
 
-  /* One row per round: the round label, then one chip per step. Chips wrap after the label in a narrow card. */
   .round-rows { display: flex; flex-direction: column; gap: 4px; }
   .round-row { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 4px; align-items: start; }
   .round-label { font: 12px/20px var(--display); color: var(--muted); }
@@ -371,7 +357,6 @@
 
   @keyframes chip-pulse { 50% { opacity: .55; } }
 
-  /* What has proof: one cell per criterion. */
   .proof-cells { display: grid; gap: 3px; }
 
   .proof-cells i { height: 6px; border-radius: 2px; background: var(--calm-cell); }
@@ -382,12 +367,10 @@
 
   .proof-line { font-weight: 600; }
 
-  /* The lanes */
   .lane { margin-top: 44px; }
 
   .lane-cards { display: flex; flex-direction: column; gap: 10px; }
 
-  /* The backlog: one row of tabs on a thin line. The chosen tab carries a thin underline, never a fill. */
   .backlog-tabs { display: flex; flex-wrap: wrap; gap: 0 22px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
 
   .backlog-tab {
@@ -415,10 +398,8 @@
 
   .backlog-project { height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--floor); color: var(--chalk); font: 15px/1.2 var(--text); }
 
-  /* A merged job holds a card-title link, so it needs a positioned box for that link's layer. */
   .merged-item { position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 6px 0 6px 10px; border-left: 3px solid var(--line); font-size: 14px; line-height: 1.4; }
 
-  /* In the drawer the facts strip stays compact: four cells packed to the left, smaller values. */
   :is(.merged-item, .bay) .facts-strip { grid-template-columns: repeat(4, auto); justify-content: start; padding-top: 6px; }
   :is(.merged-item, .bay) .fact-value { font-size: 14px; }
   :is(.merged-item, .bay) .fact-value small { font-size: 11px; }
@@ -426,7 +407,6 @@
 
   .empty-note { color: var(--dust); }
 
-  /* A parked job stands in a bay marked on the floor. */
   .bay {
     position: relative;
     display: grid;
@@ -449,7 +429,6 @@
 
   .bay-reason { font-size: 15px; max-width: 62ch; overflow-wrap: anywhere; white-space: pre-wrap; }
 
-  /* Narrow screens: what waits on the reader comes first, and empty stations shrink to one row. */
   @media (max-width: 900px) {
     .masthead { gap: 10px 20px; padding: 14px 16px 20px; }
 
@@ -1078,7 +1057,6 @@ function chooseBacklogTab(name) {
   try {
     localStorage.setItem(BACKLOG_TAB_STORE, name);
   } catch {
-    // The choice still holds until the page reloads.
   }
   if (boardState) renderBacklog(boardState.jobs);
 }
@@ -1101,7 +1079,6 @@ function chooseBacklogProject(project) {
   try {
     localStorage.setItem(BACKLOG_PROJECT_STORE, project);
   } catch {
-    // The choice still holds until the page reloads.
   }
   if (boardState) renderBacklog(boardState.jobs);
 }

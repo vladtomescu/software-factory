@@ -42,7 +42,6 @@ public sealed class JobFactsReaderTests : IDisposable
     [Fact]
     public void Read_Runs_SumsTheCostAndMergesOverlappingAgentTime()
     {
-        // The second run lies inside the first, so agent time is 09:00-10:00 plus 11:30-12:00.
         WriteLines("runs.jsonl",
             Run("2026-11-11T09:00:00+00:00", minutes: 60, cost: 1.25m),
             Run("2026-11-11T09:45:00+00:00", minutes: 15, cost: 0.5m),
@@ -75,7 +74,6 @@ public sealed class JobFactsReaderTests : IDisposable
 
         JobFacts facts = JobFactsReader.Read(_folder, Today);
 
-        // A question park of two hours counts 30 minutes, the command park 10 minutes, the closed test 45 minutes; the open test counts nothing.
         Assert.Equal((30 + 10 + 45) / 60.0, facts.ActualHours, precision: 6);
     }
 

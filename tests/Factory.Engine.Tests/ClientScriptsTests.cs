@@ -1048,7 +1048,6 @@ public sealed class ClientScriptsTests : IDisposable
     [Trait("Category", "Slow")]
     public async Task ChecksAsync_ScriptBreaksTheEncodingContract_JsonErrorNamesTheProblem()
     {
-        // The byte 0xE9 is "é" in a single-byte code page and invalid in UTF-8.
         WriteChecksScript("$out = [Console]::OpenStandardOutput(); [byte[]] $bytes = 0x22, 0x63, 0x61, 0x66, 0xE9, 0x22; $out.Write($bytes, 0, $bytes.Length); $out.Flush()");
 
         ScriptResult result = await LoadScripts().ChecksAsync(_jobFolder).WaitAsync(TestProcesses.Bound);

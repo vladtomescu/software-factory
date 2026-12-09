@@ -1,7 +1,4 @@
 #Requires -Version 7
-# Creates the job's scratch git repo and worktree inside the job folder, which the jobs .gitignore covers.
-# A job only reaches this script before its spec starts, so a repo found here holds no work and gets rebuilt.
-# Prints {"worktree": "<path>", "branch": "job", "target": "main"}.
 param([Parameter(Mandatory)][string]$JobFolder)
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'common.ps1')

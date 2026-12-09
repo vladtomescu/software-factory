@@ -693,7 +693,6 @@ public sealed class WholeJobTests : IDisposable
                 }
                 catch (HttpRequestException)
                 {
-                    // The port does not listen yet.
                 }
 
                 await Task.Delay(100);

@@ -1,8 +1,4 @@
 #Requires -Version 7
-# -Step Sync: makes or amends the one commit from delivery.json, then rebases onto the target branch.
-#   Exit 1 when there is nothing to commit or the rebase conflicts (prints {"conflicts": [...]}).
-#   A conflict leaves the rebase open with its markers, for the builder. The next Sync finishes that rebase.
-# -Step Publish: writes the change to <job folder>/change.txt and prints {"url": "...", "nextStep": "..."}.
 param(
     [Parameter(Mandatory)][string]$JobFolder,
     [Parameter(Mandatory)][ValidateSet('Sync', 'Publish')][string]$Step

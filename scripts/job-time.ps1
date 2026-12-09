@@ -1,7 +1,4 @@
 #Requires -Version 7
-# Shows per factory job the active time it took, next to the estimate of the issue and the estimate of the spec.
-# Active time is agent time (runs.jsonl), testing time and answer time (timeline.jsonl). Waiting time never counts.
-# A job without timeline.jsonl still shows its agent time and its estimates. It reads the job folders only.
 param(
     [Parameter(Mandatory)][string]$JobsFolder,
     [Parameter(Mandatory)][string]$EstimatesFile,
@@ -19,7 +16,6 @@ function Read-JsonLines([string]$Path) {
     @([IO.File]::ReadAllLines($Path) | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json -DateKind Offset })
 }
 
-# Merges the intervals first, because review-code and review-security may run at the same time.
 function Get-UnionHours([object[]]$Intervals) {
     $total = [TimeSpan]::Zero
     $start = $null
@@ -37,12 +33,10 @@ function Get-UnionHours([object[]]$Intervals) {
     $total.TotalHours
 }
 
-# A run's line is written when the run ends, so the run spans the duration before its "at".
 function Get-AgentHours([object[]]$Runs) {
     Get-UnionHours @($Runs | ForEach-Object { [pscustomobject]@{ Start = $_.at.AddMilliseconds(-$_.durationMilliseconds); End = $_.at } })
 }
 
-# Pairs each action-started line with the next action-stopped line of the same action. A start without a stop counts nothing and raises the flag.
 function Get-TestingTime([object[]]$Timeline) {
     $open = @{}
     $hours = 0.0
@@ -62,7 +56,6 @@ function Get-TestingTime([object[]]$Timeline) {
     [pscustomobject]@{ Hours = $hours; IsFlagged = $isFlagged -or $open.Count -gt 0 }
 }
 
-# Each stay parked for a question or a command counts up to the cap. A stay that has not ended counts nothing yet.
 function Get-AnswerHours([object[]]$Timeline) {
     $cap = [TimeSpan]::FromMinutes($QuestionCapMinutes)
     $hours = 0.0
@@ -86,7 +79,6 @@ function Read-SpecEstimate([string]$JobFolder) {
     }
 }
 
-# Each Feedback and each Retry moves the earlier rounds into a numbered folder, so the folders count his corrections. "feedback-images" is no such folder.
 function Get-NumberedFolderCount([string]$JobFolder, [string]$Prefix) {
     @(Get-ChildItem -LiteralPath $JobFolder -Directory | Where-Object Name -Match "^$Prefix\d+$").Count
 }
