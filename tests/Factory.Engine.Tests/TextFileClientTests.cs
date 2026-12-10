@@ -30,7 +30,7 @@ public sealed class TextFileClientTests : IDisposable
         _jobFolder = Path.Combine(_clientFolder, "jobs", "job-1");
         _worktree = Path.Combine(_jobFolder, "worktree");
         _repo = Path.Combine(_jobFolder, "repo");
-        CopyFolder(FindClientFolder(), _clientFolder);
+        CopyFolder(TestRepo.FindClientFolder(), _clientFolder);
         Directory.CreateDirectory(_jobFolder);
     }
 
@@ -47,17 +47,6 @@ public sealed class TextFileClientTests : IDisposable
         }
 
         Directory.Delete(_root, recursive: true);
-    }
-
-    private static string FindClientFolder()
-    {
-        DirectoryInfo? folder = new(AppContext.BaseDirectory);
-        while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "SoftwareFactory.slnx")))
-        {
-            folder = folder.Parent;
-        }
-
-        return Path.Combine(folder?.FullName ?? throw new InvalidOperationException("Repo root not found."), "clients", "textfile");
     }
 
     private static void CopyFolder(string source, string target)

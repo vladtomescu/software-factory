@@ -189,15 +189,18 @@ public sealed class RolePromptTests : IDisposable
         Assert.Contains("{tools:shell}", prompt);
     }
 
-    [Fact]
-    public void ClaudeToolNote_GivesEveryPartTheCommonPromptsName()
+    [Theory]
+    [InlineData(ClaudeRunner.RunnerName)]
+    [InlineData(AntigravityRunner.RunnerName)]
+    public void ToolNote_GivesEveryPartTheCommonPromptsName(string runnerName)
     {
-        string note = File.ReadAllText(RolePrompt.DefaultToolNoteFile(ClaudeRunner.RunnerName));
+        string noteFile = RolePrompt.DefaultToolNoteFile(runnerName);
+        string note = File.ReadAllText(noteFile);
 
         foreach (string role in ClientConfig.RequiredRoles)
         {
             string prompt = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "agents", role + ".md"));
-            Assert.DoesNotContain("{tools:", RolePrompt.ApplyToolNote(prompt, note, "tools-claude.md"));
+            Assert.DoesNotContain("{tools:", RolePrompt.ApplyToolNote(prompt, note, Path.GetFileName(noteFile)));
         }
     }
 }

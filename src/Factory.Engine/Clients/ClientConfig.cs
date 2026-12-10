@@ -88,7 +88,7 @@ public sealed partial record ClientConfig
     public const string DefaultRunner = ClaudeRunner.RunnerName;
 
     /// <summary>The runners a client can name in <c>runner</c>.</summary>
-    public static readonly IReadOnlyList<string> Runners = [ClaudeRunner.RunnerName, CodexRunner.RunnerName, OpenCodeRunner.RunnerName];
+    public static readonly IReadOnlyList<string> Runners = [ClaudeRunner.RunnerName, CodexRunner.RunnerName, OpenCodeRunner.RunnerName, AntigravityRunner.RunnerName];
 
     /// <summary>The six scripts every client provides.</summary>
     public static readonly IReadOnlyList<string> RequiredScripts =
@@ -201,7 +201,7 @@ public sealed partial record ClientConfig
     /// <summary>Display name per project path. Optional in <c>client.json</c>: a project missing from it shows the last segment of its path.</summary>
     public IReadOnlyDictionary<string, string> ProjectNames { get; init; } = new Dictionary<string, string>();
 
-    /// <summary>The agent runner of every run: <c>claude</c>, <c>codex</c> or <c>opencode</c>. Optional in <c>client.json</c>.</summary>
+    /// <summary>The agent runner of every run: <c>claude</c>, <c>codex</c>, <c>opencode</c> or <c>antigravity</c>. Optional in <c>client.json</c>.</summary>
     public string Runner { get; init; } = DefaultRunner;
 
     /// <summary>The builder's step-up after failed rounds. Optional in <c>client.json</c>.</summary>
@@ -419,6 +419,8 @@ public sealed partial record ClientConfig
         {
             ClaudeRunner.RunnerName => ClaudeRunner.FindDenyProblem,
             CodexRunner.RunnerName => CodexRunner.FindDenyProblem,
+            OpenCodeRunner.RunnerName => OpenCodeRunner.FindDenyProblem,
+            AntigravityRunner.RunnerName => AntigravityRunner.FindDenyProblem,
             _ => null,
         };
 

@@ -1,0 +1,2 @@
+{"event":"init","conversation_id":"3c1d5a60-8f0e-4c1b-9a53-2f6a7d0b9e41","init":{"model":"gemini-4-hydrogen-low","cwd":"C:\factory\worktree","tools":["run_command"],"permission_mode":"request-review"}}
+{"event":"result","result":{"conversation_id":"3c1d5a60-8f0e-4c1b-9a53-2f6a7d0b9e41","status":"SUCCESS","response":"","duration_seconds":2.5,"usage":{"input_tokens":100,"output_tokens":10,"cache_read_tokens":0},"finished_reason":"stop"}}

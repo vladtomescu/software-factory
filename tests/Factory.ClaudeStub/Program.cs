@@ -5,7 +5,7 @@ using Factory.Engine.Runs;
 namespace Factory.ClaudeStub;
 
 /// <summary>A stand-in for the claude executable. It records how it was started in the file named by STUB_CAPTURE and prints a valid reply.</summary>
-/// <remarks>STUB_MODE picks a process shape to test. <c>hang</c> starts a sleeping child and does not exit. <c>hang-orphan</c> starts a middle child that starts a sleeper and exits, then does not exit itself. <c>exit-holding-pipe</c> starts a sleeping child that inherits stdout, prints the reply and exits. Every wait ends by itself, so a process that a failed test leaves behind still disappears. STUB_REPLY_FILE names a recorded reply to print in place of the valid one, and STUB_EXIT_CODE sets the exit code that goes with it.</remarks>
+/// <remarks>STUB_MODE picks a process shape to test. <c>hang</c> starts a sleeping child and does not exit. <c>hang-orphan</c> starts a middle child that starts a sleeper and exits, then does not exit itself. <c>exit-holding-pipe</c> starts a sleeping child that inherits stdout, prints the reply and exits. Every wait ends by itself, so a process that a failed test leaves behind still disappears. STUB_REPLY_FILE names a recorded reply to print in place of the valid one, and STUB_EXIT_CODE sets the exit code that goes with it. STUB_ERROR_FILE names a recorded text to print on standard error next to that reply.</remarks>
 internal static class Stub
 {
     private static readonly TimeSpan LongestLife = TimeSpan.FromMinutes(2);
@@ -57,6 +57,13 @@ internal static class Stub
         {
             using Stream stdout = Console.OpenStandardOutput();
             stdout.Write(File.ReadAllBytes(replyFile));
+
+            string? errorFile = Environment.GetEnvironmentVariable("STUB_ERROR_FILE");
+            if (errorFile is not null)
+            {
+                using Stream stderr = Console.OpenStandardError();
+                stderr.Write(File.ReadAllBytes(errorFile));
+            }
 
             return int.Parse(Environment.GetEnvironmentVariable("STUB_EXIT_CODE") ?? "0");
         }

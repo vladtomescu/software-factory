@@ -2122,7 +2122,7 @@ public sealed class StationRunnerTests : IDisposable
     [Fact]
     public async Task RunAsync_RealClientScripts_ReadWorktreeAndGateFromTheTextFileClient()
     {
-        ClientConfig config = ClientConfig.Load(FindTextFileClient());
+        ClientConfig config = ClientConfig.Load(TestRepo.FindClientFolder());
         ClientScripts scripts = new(config);
         StationRunner station = new(config, _store, new JobStateMachine(config.Rounds), _runner, scripts.PrepareAsync, scripts.ChecksAsync, _commonAgents);
         _runner.Next(Builder, (runner, request) =>
@@ -2148,17 +2148,6 @@ public sealed class StationRunnerTests : IDisposable
         Assert.Equal(2, job.Round);
         Assert.Contains("tests/check.sh", File.ReadAllText(RoundFile(1, StationRunner.GateFileName)));
         Assert.StartsWith("# Gate: passed", File.ReadAllText(RoundFile(2, StationRunner.GateFileName)));
-    }
-
-    private static string FindTextFileClient()
-    {
-        DirectoryInfo? folder = new(AppContext.BaseDirectory);
-        while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "SoftwareFactory.slnx")))
-        {
-            folder = folder.Parent;
-        }
-
-        return Path.Combine(folder?.FullName ?? throw new InvalidOperationException("Repo root not found."), "clients", "textfile");
     }
 
     /// <summary>Stands in for Claude. It writes each role's output file like the agent would, reading the round from <c>job.json</c>, unless a test scripted the next run of that role.</summary>

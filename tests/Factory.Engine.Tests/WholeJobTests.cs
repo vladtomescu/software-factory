@@ -55,7 +55,7 @@ public sealed class WholeJobTests : IDisposable
         _store = new JobStore(Path.Combine(_clientFolder, FactoryHost.JobsFolderName));
         _runner = new FakeRunner(_store);
 
-        CopyFolder(FindTextFileClient(), _clientFolder);
+        CopyFolder(TestRepo.FindClientFolder(), _clientFolder);
         foreach (string ticket in Directory.GetFiles(Path.Combine(_clientFolder, "tickets")))
         {
             File.Delete(ticket);
@@ -93,17 +93,6 @@ public sealed class WholeJobTests : IDisposable
     private string RoundFile(int round, string name)
     {
         return Path.Combine(JobFolder(JobId), StationRunner.RoundFolderName(round), name);
-    }
-
-    private static string FindTextFileClient()
-    {
-        DirectoryInfo? folder = new(AppContext.BaseDirectory);
-        while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "SoftwareFactory.slnx")))
-        {
-            folder = folder.Parent;
-        }
-
-        return Path.Combine(folder?.FullName ?? throw new InvalidOperationException("Repo root not found."), "clients", "textfile");
     }
 
     private static void CopyFolder(string source, string target)

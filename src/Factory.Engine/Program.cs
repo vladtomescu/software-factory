@@ -92,6 +92,7 @@ static IAgentRunner BuildRunner(ClientConfig config, IConfiguration arguments)
         ClaudeRunner.RunnerName => new ClaudeRunner(arguments["claude"] ?? "claude"),
         CodexRunner.RunnerName => new CodexRunner(arguments["codex"] ?? "codex"),
         OpenCodeRunner.RunnerName => new OpenCodeRunner(arguments["opencode"] ?? "opencode"),
+        AntigravityRunner.RunnerName => new AntigravityRunner(arguments["antigravity"] ?? "agy"),
         _ => throw new ClientConfigException($"Client config field 'runner' names '{config.Runner}', and the engine has no runner by that name."),
     };
 }

@@ -780,6 +780,7 @@ public sealed class ClientScriptsTests : IDisposable
     [InlineData("claude")]
     [InlineData("codex")]
     [InlineData("opencode")]
+    [InlineData("antigravity")]
     public void Load_KnownRunner_ReadsIt(string runner)
     {
         EditConfig(root => root["runner"] = runner);
@@ -801,17 +802,38 @@ public sealed class ClientScriptsTests : IDisposable
         Assert.Contains("'runner'", ex.Message);
     }
 
-    [Fact]
-    public void Load_WriteDenyRuleOnCodex_IsRefusedBecauseItsSandboxCannotDenyAPath()
+    public static TheoryData<string, string, string> RunnerDenyRules => new()
+    {
+        { ClaudeRunner.RunnerName, "Write(secrets/**)", "Use Edit(path)" },
+        { CodexRunner.RunnerName, "Write(secrets/**)", "Codex's sandbox" },
+        { OpenCodeRunner.RunnerName, "PowerShell(Get-Date)", "OpenCode has one shell tool" },
+        { AntigravityRunner.RunnerName, "Read(src/*.cs)", "trailing '/**'" },
+    };
+
+    [Theory]
+    [MemberData(nameof(RunnerDenyRules))]
+    public void Load_DenyRuleThatOnlyOneRunnerRefuses_IsRefusedForThatRunner(string runner, string rule, string expectedMessage)
     {
         EditConfig(root =>
         {
-            root["runner"] = "codex";
-            root["denyRules"] = new JsonArray("Write(secrets/**)");
+            root["runner"] = runner;
+            root["denyRules"] = new JsonArray(rule);
         });
 
         ClientConfigException exception = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
-        Assert.Contains("Codex's sandbox", exception.Message);
+        Assert.Contains(expectedMessage, exception.Message);
+    }
+
+    [Fact]
+    public void RunnerDenyRules_EveryRunnerWithFindDenyProblem_HasARow()
+    {
+        string[] runnersWithCheck = typeof(ClientConfig).Assembly.GetTypes()
+            .Where(type => type.GetMethod("FindDenyProblem", [typeof(string)]) is { IsPublic: true, IsStatic: true } && type.GetField("RunnerName") is not null)
+            .Select(type => (string)type.GetField("RunnerName")!.GetRawConstantValue()!)
+            .ToArray();
+        string[] rowRunners = RunnerDenyRules.Select(row => (string)row[0]).ToArray();
+
+        Assert.Equal(runnersWithCheck.Order(), rowRunners.Order());
     }
 
     [Fact]

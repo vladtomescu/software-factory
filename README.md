@@ -28,7 +28,7 @@ dotnet run --project src/Factory.Engine -- --client <client folder>
 - The board listens on the `port` of `client.json`, on `127.0.0.1`.
 - `POST /api/stop` stops the engine.
 - `--no-panel-start` stops panel runs from starting by themselves.
-- `--claude <path>`, `--codex <path>` and `--opencode <path>` give the path of a runner's program. The defaults are `claude`, `codex` and `opencode`.
+- `--claude <path>`, `--codex <path>`, `--opencode <path>` and `--antigravity <path>` give the path of a runner's program. The defaults are `claude`, `codex`, `opencode` and `agy`.
 - The engine needs .NET 10 and `pwsh` 7. It also needs the CLI of the client's runner with a stored login.
 - The default OpenCode path does not start, because the engine adds only `.exe` and the npm shim is a `.cmd` file. Pass `--opencode %APPDATA%\npm\node_modules\@opencode\cli\bin\opencode.exe`. Codex needs `--codex` only when its default fails.
 
@@ -71,9 +71,9 @@ Optional fields:
 - `jobActions`: job buttons with `name`, `label`, `startScript` and `stopScript`. An optional `projects` list of ticket project paths limits a button to those projects' jobs.
 - `denyRules`, `scriptTimeLimitMinutes`.
 - `projectNames`: a display name per project path. A project missing from it shows the last segment of its path.
-- `runner`: the CLI that runs the agents: `claude` (the default), `codex` or `opencode`. Any other value stops the engine at load.
-- `stepUp`: `{ "from", "to" }`, the builder's two model names. After two failed rounds the builder moves from `from` to `to`. The default is `sonnet` to `opus`, so a Codex or OpenCode client names its own models.
-- `prices`: a model name to `{ "input", "cachedInput", "output" }`, in USD per million tokens. The engine uses it only for a reply that holds tokens and no cost. Codex gives no cost, so a Codex client needs it. OpenCode and Claude give a cost.
+- `runner`: the CLI that runs the agents: `claude` (the default), `codex`, `opencode` or `antigravity`. Any other value stops the engine at load.
+- `stepUp`: `{ "from", "to" }`, the builder's two model names. After two failed rounds the builder moves from `from` to `to`. The default is `sonnet` to `opus`, so a Codex, OpenCode or Antigravity client names its own models.
+- `prices`: a model name to `{ "input", "cachedInput", "output" }`, in USD per million tokens. The engine uses it only for a reply that holds tokens and no cost. Codex gives no cost, so a Codex client needs it. Antigravity gives no cost either, so an Antigravity client needs it too. OpenCode and Claude give a cost.
 - `securityPaths`: path patterns with the syntax of `protectedPaths`. The security reviewer runs when the spec flags security or the job's diff changes a matching path. It also runs when git cannot read the diff. A path hit writes `security-trigger.md` into the round folder, and the board reads it. The default is an empty list.
 - `baselineGate`: `true` or `false`. The default is `false`. When it is `true`, the engine runs `checks.ps1` once on each job's fresh worktree, before the spec writer's first run. A pass counts for every later job on the same commit until the engine stops. A failure writes `baseline-gate.md` into the job folder and parks the job with a question. The answer starts the spec anyway. The spec writer reads the answer, and the builder reads that file. A script that cannot run parks the job as an environment failure, and Try again runs the checks again. After Retry the job needs a baseline again, and a cached pass counts.
 - `specApproval`: a list of risks, each `low`, `medium` or `high`. The default is an empty list. Any other value stops the engine at load. A ready spec with a listed risk parks the job with a question before the build. An unreadable `RISK:` line counts as `high`. The answer `approve` starts the build from `spec.md` as it stands. The spec writer does not run again for it, unless `spec.md` is missing or no longer ends with `READY`. Any other answer goes to the spec writer as a correction. A new ready spec with a listed risk asks again. `job.json` keeps the approval in `SpecApproval`, so an engine restart keeps it.
@@ -98,6 +98,8 @@ Claude starts in the client root, so it never loads the worktree's rules file by
 
 A job's run reads these files from the target branch, at the commit where the job's branch left it. So a job cannot rewrite the rules that judge it. A rules file that exists only on the job's branch gives no text. When git cannot read the target branch, the run does not start. Its result names the cause. A run without a target branch, such as a panel run, reads the files as they stand. A worktree folder that no longer exists gives no rules text.
 
+Antigravity starts in a folder of the engine's own, so it never loads the worktree's rules file either. The Antigravity runner appends the rules text to the role prompt, like the Claude runner.
+
 Codex and OpenCode load `AGENTS.md` from the worktree themselves. So the hard limits of the verifier, reviewer and summary writer prompts add a guard. A rules file that the job changed is part of the change, and it gives no rule.
 
 ### What each runner refuses
@@ -109,9 +111,40 @@ Codex and OpenCode load `AGENTS.md` from the worktree themselves. So the hard li
   - `Bash(...)` allow rules are not enforced. Codex has no command allow-list. A run is limited on writes only: its sandbox keeps writes inside the worktree and the job folder.
   - The child runs with the stored Codex login. The engine removes the `CODEX*` and `OPENAI*` variables and every API key variable.
 - OpenCode:
-  - `PowerShell` rules, unknown tools, tools with an argument other than a path or `Bash`, `~` paths, a settings file and a model with no provider. The engine refuses them at run start, not at load. Deny rules are checked at run start too.
+  - `PowerShell` rules, unknown tools, tools with an argument other than a path or `Bash`, `~` paths, a settings file and a model with no provider. The engine refuses them at run start, not at load. It checks deny rules at load and at run start.
   - `Bash(x)` allows exactly `x`. `Bash(x:*)` and `Bash(x*)` allow every command that starts with `x`.
   - The run never gets `--auto`, so a call outside the rules is refused. The engine removes every API key variable, so it uses the stored OpenCode login or a free `opencode/*` model.
+- Antigravity:
+  - The runner works on Windows only. It has not been tried on Linux or macOS, where agy matches commands differently.
+  - The engine refuses a `PowerShell`, `Glob`, `Grep`, `WebFetch`, `WebSearch` or `Skill` rule. It checks deny rules at load and before each start.
+  - It also refuses an MCP rule with arguments and a `~` path. It refuses a network path that starts with `//` and a path with `..`. It refuses a drive letter with no `/` after the colon.
+  - A `Read`, `Write` or `Edit` allow rule names a file or a folder tree with a trailing `/**`. A wildcard in a file name is refused.
+  - A `*` or `?` in a folder segment of an allow rule expands at run start. It matches the folders that exist then.
+  - A deny path takes no wildcard except a trailing `/**`, because a folder made during the run would escape it.
+  - The engine refuses a role settings file and an MCP server with the SSE transport at run start.
+  - agy loads the user's global MCP servers next to the role's servers. So a global server refuses the start of a run with an MCP file.
+  - Plugins can add MCP servers that the engine cannot list. Their tools still need an allow rule, so no call gets looser.
+  - Antigravity starts in a new folder of the engine's own. It holds the agent file, the settings file and the MCP file.
+  - The engine deletes that start folder when the run ends.
+  - The engine writes nothing into the worktree and nothing into the `~/.gemini` folder. Every run denies writes to its start folder.
+  - Before each run, the engine runs the free `/permissions` check of agy with the run's settings file. It uses no tokens.
+  - The check must show every rule of the run and no other allow rule. The engine refuses the start when a scope other than `global` holds an allow rule.
+  - It refuses the start when `global` holds an allow rule the run did not write. It also refuses it when `global` lacks a rule the run wrote.
+  - agy repeats each rule as written. So the check cannot prove that agy understood a rule.
+  - The run never gets `--dangerously-skip-permissions`, `--mode`, `--sandbox` or `toolPermission: always-proceed`. It uses the `request-review` tool permission.
+  - A call outside the rules ends the run at once. The tool note tells the agent so.
+  - A `Write` or `Edit` rule also allows reading that path. agy cannot split the two.
+  - agy strips drive letters before it matches a path. So a rule on `C:/x` also covers `D:/x`.
+  - A path in a rule is a real path. The engine turns a `subst` drive such as `W:` into its target folder.
+  - agy runs each command in PowerShell 7 and loads the user's PowerShell profile. The profile's output lands in every command output.
+  - A `Bash(x)` allow rule allows exactly `x`. A `*` or a trailing `:*` allows arguments without chain, pipe, redirect, substitution or line break characters.
+  - A `*` in a `Bash` deny rule matches any arguments, so the deny covers every form of the command.
+  - A plain `Read` rule, without a path, also allows `Get-ChildItem`, `Get-Content` and `Select-String`. agy has no list or search tool.
+  - These three commands take file arguments only, with forward slashes. A provider drive such as `Env:` or `HKLM:` and a network path do not match.
+  - A `Read` deny rule with a path removes those three commands, because agy cannot tie a command to a path.
+  - The engine removes every API key variable. It also removes each variable that starts with `AGY`, `ANTIGRAVITY`, `GOOGLE_GEMINI` or `GOOGLE_CLOUD`.
+  - So agy uses its stored login.
+  - agy keeps every conversation on disk in `~/.gemini/antigravity-cli/`. Many runs fill that folder, so run `agy conversations clean` now and then.
 
 ### Script contract
 

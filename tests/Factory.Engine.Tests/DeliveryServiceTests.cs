@@ -1962,7 +1962,7 @@ public sealed class DeliveryServiceTests : IDisposable
     public async Task WholeDelivery_RealTextFileScripts_ReachesMergedAndRemovesTheWorktree()
     {
         string client = Path.Combine(_root, "textfile");
-        CopyFolder(FindTextFileClient(), client);
+        CopyFolder(TestRepo.FindClientFolder(), client);
         ClientConfig config = ClientConfig.Load(client);
         ClientScripts scripts = new(config);
         JobStore store = new(Path.Combine(client, "jobs"));
@@ -2016,17 +2016,6 @@ public sealed class DeliveryServiceTests : IDisposable
         {
             CopyFolder(folder, Path.Combine(target, Path.GetFileName(folder)));
         }
-    }
-
-    private static string FindTextFileClient()
-    {
-        DirectoryInfo? folder = new(AppContext.BaseDirectory);
-        while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "SoftwareFactory.slnx")))
-        {
-            folder = folder.Parent;
-        }
-
-        return Path.Combine(folder?.FullName ?? throw new InvalidOperationException("Repo root not found."), "clients", "textfile");
     }
 
     /// <summary>Stands in for Claude in the findings run. Unless a test scripted the next run, it writes the findings file like the agent would.</summary>
