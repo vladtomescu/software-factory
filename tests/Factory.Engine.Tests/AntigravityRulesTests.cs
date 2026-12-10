@@ -73,6 +73,7 @@ public sealed class AntigravityRulesTests : IDisposable
     [InlineData("Write({jobFolder}/spec.md)", "write_file(C:/factory/client/jobs/7/spec.md)")]
     [InlineData("Write(knowledge/**)", "write_file(C:/factory/client/knowledge)")]
     [InlineData("Bash({worktree}/tests/check.sh)", @"command(regex:C:/factory/client/jobs/7/worktree/tests/check\.sh)")]
+    [InlineData("Bash(pwsh -NoProfile -File {worktree}/tests/check.ps1)", @"command(regex:pwsh -NoProfile -File C:/factory/client/jobs/7/worktree/tests/check\.ps1)")]
     [InlineData("Bash(git -C {worktree} status --porcelain)", "command(regex:git -C C:/factory/client/jobs/7/worktree status --porcelain)")]
     [InlineData(ShowRule, @"command(regex:git -C C:/factory/client/jobs/7/worktree show( [^;&|<>`$(){}\r\n]*)?)")]
     [InlineData("Bash(dotnet test * --no-build)", @"command(regex:dotnet test [^;&|<>`$(){}\r\n]* --no-build)")]

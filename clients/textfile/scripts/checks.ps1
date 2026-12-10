@@ -5,14 +5,6 @@ param([Parameter(Mandatory)][string]$JobFolder)
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'common.ps1')
 
-function Find-Bash {
-    $found = Get-Command bash -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($found) { return $found.Source }
-    $gitBash = 'C:\Program Files\Git\bin\bash.exe'
-    if (Test-Path $gitBash) { return $gitBash }
-    throw 'bash was not found, so tests/check.sh cannot run.'
-}
-
 Invoke-Script {
     $paths = Get-JobPaths $JobFolder
     if (-not (Test-Path $paths.Worktree)) { throw "The worktree does not exist: $($paths.Worktree)" }
@@ -26,8 +18,8 @@ Invoke-Script {
     $allowed = @(if ($job -and $job.PSObject.Properties['AllowedProtectedPaths']) { $job.AllowedProtectedPaths })
     $protectedChanged = @($changed | Where-Object { $path = $_; $allowed -notcontains $path -and ($config.protectedPaths | Where-Object { $path.StartsWith($_) }) } | Sort-Object -Unique)
 
-    # A change to tests/check.sh is a protected path change, so the worktree copy is safe to run.
-    $text = ((& (Find-Bash) (Join-Path $paths.Worktree 'tests/check.sh').Replace('\', '/') 2>&1) | ForEach-Object { "$_" }) -join "`n"
+    # A change to tests/check.ps1 is a protected path change, so the worktree copy is safe to run.
+    $text = ((& pwsh -NoProfile -File (Join-Path $paths.Worktree 'tests/check.ps1') 2>&1) | ForEach-Object { "$_" }) -join "`n"
     $checkExit = $LASTEXITCODE
     $pass = ($checkExit -eq 0) -and ($protectedChanged.Count -eq 0)
     Write-Json ([ordered]@{ result = $pass ? 'pass' : 'fail'; output = $text.Trim(); protectedChanged = $protectedChanged })

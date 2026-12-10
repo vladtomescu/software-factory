@@ -10,24 +10,26 @@ $agents = @'
 # Scratch repo
 
 This repo holds plain text files. Each `*.txt` file in the repo root must be non-empty and end with a newline.
-Run `tests/check.sh` to check them. Never change files under `tests/`.
+Run `pwsh -NoProfile -File <worktree>/tests/check.ps1` to check them, with the worktree's full path and forward slashes.
+Never change files under `tests/`.
 '@
 
 $check = @'
-#!/usr/bin/env bash
-status=0
-for file in "$(dirname "$0")"/../*.txt; do
-  [ -e "$file" ] || continue
-  if [ ! -s "$file" ]; then
-    echo "empty: $(basename "$file")"
-    status=1
-  elif [ -n "$(tail -c 1 "$file")" ]; then
-    echo "no final newline: $(basename "$file")"
-    status=1
-  fi
-done
-[ "$status" -eq 0 ] && echo "ok"
-exit "$status"
+#Requires -Version 7
+$status = 0
+foreach ($file in Get-ChildItem -LiteralPath (Split-Path $PSScriptRoot) -File | Where-Object Name -CLike '*.txt' | Sort-Object Name) {
+    $bytes = [IO.File]::ReadAllBytes($file.FullName)
+    if ($bytes.Length -eq 0) {
+        "empty: $($file.Name)"
+        $status = 1
+    }
+    elseif ($bytes[-1] -ne 10) {
+        "no final newline: $($file.Name)"
+        $status = 1
+    }
+}
+if ($status -eq 0) { 'ok' }
+exit $status
 '@
 
 function Write-LfFile([string]$Path, [string]$Content) {
@@ -48,7 +50,7 @@ Invoke-Script {
     }
     Write-LfFile (Join-Path $paths.Repo 'AGENTS.md') $agents
     Write-LfFile (Join-Path $paths.Repo 'README.txt') 'Scratch repo for the text-file test client.'
-    Write-LfFile (Join-Path $paths.Repo 'tests\check.sh') $check
+    Write-LfFile (Join-Path $paths.Repo 'tests\check.ps1') $check
     Invoke-GitChecked $paths.Repo add -A | Out-Null
     Invoke-GitChecked $paths.Repo commit -q -m 'chore: seed scratch repo' | Out-Null
     Invoke-GitChecked $paths.Repo worktree add -q -b $JobBranch $paths.Worktree | Out-Null

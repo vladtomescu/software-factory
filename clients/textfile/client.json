@@ -31,12 +31,12 @@
       "Write({worktree}/**)",
       "Edit({worktree}/**)",
       "Write({jobFolder}/build.md)",
-      "Bash({worktree}/tests/check.sh)"
+      "Bash(pwsh -NoProfile -File {worktree}/tests/check.ps1)"
     ],
     "verifier": [
       "Read",
       "Write({jobFolder}/round-*/verify.md)",
-      "Bash({worktree}/tests/check.sh)",
+      "Bash(pwsh -NoProfile -File {worktree}/tests/check.ps1)",
       "Bash(git -C {worktree} status --porcelain)"
     ],
     "reviewer-code": [

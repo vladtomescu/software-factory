@@ -2127,14 +2127,14 @@ public sealed class StationRunnerTests : IDisposable
         StationRunner station = new(config, _store, new JobStateMachine(config.Rounds), _runner, scripts.PrepareAsync, scripts.ChecksAsync, _commonAgents);
         _runner.Next(Builder, (runner, request) =>
         {
-            File.AppendAllText(Path.Combine(request.WorktreeFolder, "tests", "check.sh"), "# changed\n");
+            File.AppendAllText(Path.Combine(request.WorktreeFolder, "tests", "check.ps1"), "# changed\n");
             runner.Write(request, "build.md", "READY\n");
 
             return Task.FromResult(FakeRunner.Ok());
         });
         _runner.Next(Builder, (runner, request) =>
         {
-            File.WriteAllText(Path.Combine(request.WorktreeFolder, "tests", "check.sh"), File.ReadAllText(Path.Combine(JobFolder, "repo", "tests", "check.sh")));
+            File.WriteAllText(Path.Combine(request.WorktreeFolder, "tests", "check.ps1"), File.ReadAllText(Path.Combine(JobFolder, "repo", "tests", "check.ps1")));
             runner.Write(request, "build.md", "READY\n");
 
             return Task.FromResult(FakeRunner.Ok());
@@ -2146,7 +2146,7 @@ public sealed class StationRunnerTests : IDisposable
         Assert.Equal("main", job.TargetBranch);
         Assert.Equal(Station.You, job.Station);
         Assert.Equal(2, job.Round);
-        Assert.Contains("tests/check.sh", File.ReadAllText(RoundFile(1, StationRunner.GateFileName)));
+        Assert.Contains("tests/check.ps1", File.ReadAllText(RoundFile(1, StationRunner.GateFileName)));
         Assert.StartsWith("# Gate: passed", File.ReadAllText(RoundFile(2, StationRunner.GateFileName)));
     }
 

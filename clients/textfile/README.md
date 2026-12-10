@@ -1,6 +1,6 @@
 # Text-file test client
 
-A client for tests of the engine. Tickets are Markdown files, the code host is a scratch git repo, and a change is a text file. It needs `pwsh` 7, `git` and `bash`.
+A client for tests of the engine. Tickets are Markdown files, the code host is a scratch git repo, and a change is a text file. It needs `pwsh` 7 and `git`.
 
 ## Layout
 
@@ -12,7 +12,7 @@ A client for tests of the engine. Tickets are Markdown files, the code host is a
 
 ## Scratch repo
 
-`prepare.ps1` creates `<job folder>/repo` (branch `main`, three seed files) and the worktree `<job folder>/worktree` (branch `job`). Both sit in the job folder, which the `jobs/` line of the common `.gitignore` covers, so the common repo never receives them. `tests/check.sh` requires each root `*.txt` file to be non-empty and to end with a newline. `tests/` is a protected path.
+`prepare.ps1` creates `<job folder>/repo` (branch `main`, three seed files) and the worktree `<job folder>/worktree` (branch `job`). Both sit in the job folder, which the `jobs/` line of the common `.gitignore` covers, so the common repo never receives them. `tests/check.ps1` requires each root `*.txt` file to be non-empty and to end with a newline. `tests/` is a protected path.
 
 ## Scripts
 

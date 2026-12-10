@@ -137,6 +137,7 @@ Codex and OpenCode load `AGENTS.md` from the worktree themselves. So the hard li
   - agy strips drive letters before it matches a path. So a rule on `C:/x` also covers `D:/x`.
   - A path in a rule is a real path. The engine turns a `subst` drive such as `W:` into its target folder.
   - agy runs each command in PowerShell 7 and loads the user's PowerShell profile. The profile's output lands in every command output.
+  - So a `Bash` rule must name a command that PowerShell 7 can run. PowerShell shows no output and no exit code for a `.sh` file.
   - A `Bash(x)` allow rule allows exactly `x`. A `*` or a trailing `:*` allows arguments without chain, pipe, redirect, substitution or line break characters.
   - A `*` in a `Bash` deny rule matches any arguments, so the deny covers every form of the command.
   - A plain `Read` rule, without a path, also allows `Get-ChildItem`, `Get-Content` and `Select-String`. agy has no list or search tool.

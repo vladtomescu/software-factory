@@ -176,6 +176,40 @@ public sealed class TextFileClientTests : IDisposable
         Assert.Empty(await GitAsync(_worktree, "status", "--porcelain"));
     }
 
+    [Theory]
+    [InlineData("", "empty: bad.txt")]
+    [InlineData("no newline", "no final newline: bad.txt")]
+    [InlineData("ends with a carriage return\r", "no final newline: bad.txt")]
+    public async Task Checks_BrokenTextFile_FailsAndNamesTheFile(string content, string expected)
+    {
+        ClientScripts scripts = Scripts();
+        Assert.Equal(ScriptOutcome.Success, (await scripts.PrepareAsync(_jobFolder).WaitAsync(Bound)).Outcome);
+        File.WriteAllText(Path.Combine(_worktree, "bad.txt"), content);
+
+        ScriptResult result = await scripts.ChecksAsync(_jobFolder).WaitAsync(Bound);
+
+        Assert.Equal(ScriptOutcome.Failure, result.Outcome);
+        Assert.Equal("fail", result.Json!.Value.GetProperty("result").GetString());
+        Assert.Equal(expected, result.Json!.Value.GetProperty("output").GetString());
+        Assert.Empty(result.Json!.Value.GetProperty("protectedChanged").EnumerateArray());
+    }
+
+    [Theory]
+    [InlineData("a line\n")]
+    [InlineData("line one\r\nline two\r\n")]
+    public async Task Checks_TextFileEndsWithANewline_PassesWithOk(string content)
+    {
+        ClientScripts scripts = Scripts();
+        Assert.Equal(ScriptOutcome.Success, (await scripts.PrepareAsync(_jobFolder).WaitAsync(Bound)).Outcome);
+        File.WriteAllText(Path.Combine(_worktree, "good.txt"), content);
+
+        ScriptResult result = await scripts.ChecksAsync(_jobFolder).WaitAsync(Bound);
+
+        Assert.True(result.Outcome == ScriptOutcome.Success, result.Stdout + result.Stderr);
+        Assert.Equal("pass", result.Json!.Value.GetProperty("result").GetString());
+        Assert.Equal("ok", result.Json!.Value.GetProperty("output").GetString());
+    }
+
     [Fact]
     public async Task Sync_Conflict_LeavesTheMarkersForTheBuilder()
     {
