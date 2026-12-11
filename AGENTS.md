@@ -14,6 +14,8 @@ Software Factory is a local engine that turns tickets into reviewed code changes
 - Never run tests in this folder while a board runs from it. The test build collides with the board's build output.
 - In that case, test from a copy in `W:\Temp\<project>-<task>\`. The README section "Run the tests" gives the commands.
 - Implement agents and task verify agents of a structured workflow run only the tests of the classes they changed.
+- Write no code comments. `CommentBaselineTests` fails when a file gains one. XML doc comments and JSDoc blocks do not count.
+- Say the reason in the code, or record the decision in `docs/adr/`.
 
 ## Layout
 
@@ -22,5 +24,6 @@ Software Factory is a local engine that turns tickets into reviewed code changes
 - `agents/`: the role prompts the engine gives to its headless agents. They are product files, not instructions for you.
 - `clients/textfile/`: a complete working client, and the starting point for a new one.
 - `scripts/`: the job-time report.
+- `docs/adr/`: the decision records. Each record names the files it governs. Read the record of a file before you change that file.
 
 `README.md` is the full reference.
