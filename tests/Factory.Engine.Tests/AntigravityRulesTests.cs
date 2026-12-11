@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -114,6 +115,29 @@ public sealed class AntigravityRulesTests : IDisposable
     [InlineData("Get-ChildItem -Recurse -Filter *.cs /factory/src/", true)]
     [InlineData("Get-Content 'C:/factory/worktree/a b.txt'", true)]
     [InlineData("Select-String -Path src/a.cs -Pattern \"foo bar\"", true)]
+    [InlineData(@"Select-String -Pattern 'class \w+: (Base|Other)$' src/a.cs", true)]
+    [InlineData("Select-String -Pattern 'http://host/x; 100%' -Path src/a.cs", true)]
+    [InlineData("Select-String -Pattern 'a'", true)]
+    [InlineData("Select-String -Path src/a.cs -Pattern 'http://host/x'", false)]
+    [InlineData(@"Select-String -- -Pattern '\\host\share\x'", false)]
+    [InlineData("Select-String -- -Pattern '//host/share/x'", false)]
+    [InlineData("Select-String -Pattern 'a' -- -Pattern '//host/share/x'", false)]
+    [InlineData("Select-String -Pattern 'a' -Pattern '//host/share/x'", false)]
+    [InlineData("Select-String -Pattern '' src/a.cs", true)]
+    [InlineData("Select-String -Pattern 'a' -Path 'Env:'", false)]
+    [InlineData("Select-String -Path 'Env:' -Pattern 'a'", false)]
+    [InlineData("Select-String -Pattern 'a' //host/share/x", false)]
+    [InlineData("Select-String -Pattern 'a'b' src/a.cs", false)]
+    [InlineData("Select-String -Pattern 'a''; Remove-Item x' src/a.cs", false)]
+    [InlineData("Select-String -Pattern 'a\u2019; Remove-Item x' src/a.cs", false)]
+    [InlineData("Select-String -Pattern 'a\"b' src/a.cs", false)]
+    [InlineData("Select-String -Pattern 'a`b' src/a.cs", false)]
+    [InlineData("Select-String -Pattern 'a\nb' src/a.cs", false)]
+    [InlineData("Select-String -Pattern 'a'; Remove-Item x", false)]
+    [InlineData("Select-String -Pattern \"$(Remove-Item x)\" src/a.cs", false)]
+    [InlineData("Select-String -Pattern:'Env:' src/a.cs", false)]
+    [InlineData("Get-Content -Pattern 'Env:'", false)]
+    [InlineData("Get-ChildItem -Pattern 'a; b'", false)]
     [InlineData("Get-ChildItem Env:", false)]
     [InlineData("Get-ChildItem Env:/", false)]
     [InlineData("Get-Content HKLM:/x", false)]
@@ -154,6 +178,55 @@ public sealed class AntigravityRulesTests : IDisposable
         Assert.Equal(["Get-ChildItem(", "Get-Content(", "Select-String("], patterns.Select(pattern => pattern[..(pattern.IndexOf('(') + 1)]));
         Assert.All(patterns, pattern => Assert.DoesNotContain(".*", pattern, StringComparison.Ordinal));
         Assert.Equal(matches, patterns.Any(pattern => Regex.IsMatch(commandLine, $"^(?:{pattern})$")));
+    }
+
+    [Theory]
+    [Trait("Category", "Slow")]
+    [InlineData("Select-String -Pattern 'a; Set-Content marker.txt x' a.txt")]
+    [InlineData("Select-String -Pattern 'a | Set-Content marker.txt' a.txt")]
+    [InlineData("Select-String -Pattern '$(Set-Content marker.txt x)' a.txt")]
+    [InlineData("Select-String -Pattern '--% ; Set-Content marker.txt x' a.txt")]
+    [InlineData("Select-String -Pattern '& Set-Content marker.txt x' -- a.txt")]
+    public async Task Build_PlainRead_PatternTextRunsNoSecondCommandInPowerShell(string commandLine)
+    {
+        string pattern = Allow("Read").Single(rule => rule.Contains("Select-String", StringComparison.Ordinal))["command(regex:".Length..^1];
+        File.WriteAllText(Path.Combine(_root, "a.txt"), "a line\n");
+        ProcessStartInfo startInfo = new("pwsh") { WorkingDirectory = _root };
+        startInfo.ArgumentList.Add("-NoProfile");
+        startInfo.ArgumentList.Add("-Command");
+        startInfo.ArgumentList.Add(commandLine);
+
+        using Process process = Process.Start(startInfo)!;
+        await process.WaitForExitAsync();
+
+        Assert.Matches($"^(?:{pattern})$", commandLine);
+        Assert.False(File.Exists(Path.Combine(_root, "marker.txt")));
+    }
+
+    [Theory]
+    [InlineData("Read")]
+    [InlineData("Read({worktree}/**)")]
+    [InlineData("Write({jobFolder}/spec.md)")]
+    [InlineData("Edit({worktree}/src/**)")]
+    [InlineData("Write({jobFolder}/round-*/review.md)")]
+    [InlineData("Bash(git -C {worktree} show:*)")]
+    [InlineData("mcp__tracker__get_issue")]
+    public void FindAllowProblem_RuleAgyCanEnforce_HasNoProblem(string rule)
+    {
+        Assert.Null(AntigravityRules.FindAllowProblem(rule));
+    }
+
+    [Theory]
+    [InlineData("Glob", "'Glob'")]
+    [InlineData("PowerShell(Get-Date)", "'PowerShell'")]
+    [InlineData("mcp__tracker__get_issue(42)", "arguments")]
+    [InlineData("Write({worktree}/src/*.cs)", "file name")]
+    [InlineData("Read(~/notes.md)", "'~'")]
+    [InlineData("Read(src/a.txt:stream)", "only after a drive letter")]
+    [InlineData("Read(", "one tool name")]
+    public void FindAllowProblem_RuleAgyCannotEnforce_NamesTheReason(string rule, string reason)
+    {
+        Assert.Contains(reason, AntigravityRules.FindAllowProblem(rule), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -214,6 +287,9 @@ public sealed class AntigravityRulesTests : IDisposable
     [InlineData("Read(C:secrets/**)", "'/' after the colon")]
     [InlineData("Write(C:notes.md)", "'/' after the colon")]
     [InlineData("Read(C:)", "'/' after the colon")]
+    [InlineData("Read(src/a.txt:stream)", "only after a drive letter")]
+    [InlineData("Write(C:/factory/a.txt:stream)", "only after a drive letter")]
+    [InlineData("Read(Env:/PATH)", "only after a drive letter")]
     [InlineData("Bash(*)", "every shell command")]
     [InlineData("Write({jobFolder}/**)", "job.json")]
     public void Build_RuleAgyCannotEnforce_IsRefusedWithItsReason(string rule, string reason)
@@ -273,6 +349,8 @@ public sealed class AntigravityRulesTests : IDisposable
     [InlineData("Write(../secrets.md)", "'..'")]
     [InlineData("Read(C:secrets/**)", "'/' after the colon")]
     [InlineData(@"Edit(C:secrets\keys.txt)", "'/' after the colon")]
+    [InlineData("Read(src/a.txt:stream)", "only after a drive letter")]
+    [InlineData("Edit(C:/factory/a.txt:stream)", "only after a drive letter")]
     [InlineData("Read(", "one tool name")]
     [InlineData("Read)x(", "one tool name")]
     [InlineData("Read(a))", "one tool name")]

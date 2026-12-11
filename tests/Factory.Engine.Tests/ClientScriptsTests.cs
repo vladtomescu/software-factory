@@ -824,6 +824,22 @@ public sealed class ClientScriptsTests : IDisposable
         Assert.Contains(expectedMessage, exception.Message);
     }
 
+    [Theory]
+    [InlineData("Read({worktree}/src/*.cs)", "file name")]
+    [InlineData("Grep", "'Grep'")]
+    public void Load_AllowRuleThatAntigravityRefuses_IsRefusedForAntigravity(string rule, string expectedMessage)
+    {
+        EditConfig(root =>
+        {
+            root["runner"] = AntigravityRunner.RunnerName;
+            ((JsonArray)root["allowLists"]!["builder"]!).Add(rule);
+        });
+
+        ClientConfigException exception = Assert.Throws<ClientConfigException>(() => ClientConfig.Load(_clientFolder));
+        Assert.Contains($"'{rule}'", exception.Message);
+        Assert.Contains(expectedMessage, exception.Message);
+    }
+
     [Fact]
     public void RunnerDenyRules_EveryRunnerWithFindDenyProblem_HasARow()
     {

@@ -388,12 +388,13 @@ public sealed partial record ClientConfig
             }
         }
 
+        bool isAntigravity = (root[RunnerField]?.GetValue<string>() ?? DefaultRunner) == AntigravityRunner.RunnerName;
         foreach ((string role, JsonNode? rules) in (root["allowLists"] as JsonObject) ?? [])
         {
             foreach (JsonNode? rule in (rules as JsonArray) ?? [])
             {
                 string text = rule?.ToString() ?? string.Empty;
-                string? problem = AllowListGuard.FindProblem(text);
+                string? problem = isAntigravity ? AntigravityRules.FindAllowProblem(text) : AllowListGuard.FindProblem(text);
                 if (problem is not null)
                 {
                     throw new ClientConfigException($"Client config role '{role}' has the allow rule '{text}', which is refused. {problem}");

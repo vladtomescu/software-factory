@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace Factory.Engine.Runs;
 
 /// <summary>Turns the exit code, the JSON lines and stderr of one <c>agy --output-format stream-json</c> run into a <see cref="RunResult"/>.</summary>
-/// <remarks>Each line is <c>{"event":"init|step_update|result","&lt;event&gt;":{...}}</c>. The reader takes the last <c>result</c> event: <c>response</c>, <c>conversation_id</c>, <c>duration_seconds</c>, <c>usage</c>, <c>error</c> and <c>denied_actions</c>. A refused call is a <c>step_update</c> with <c>step_type</c> "tool", <c>state</c> "ERROR" and a <c>tool_info.error.message</c> that starts "permission check failed". A call that no rule covers ends the run at once. The run has status SUCCESS, exit code 0, an empty <c>response</c> and an entry in <c>denied_actions</c>. Its stderr holds an "auto-denied" notice. The reader reports such a run as failed, even when <c>denied_actions</c> is absent. A deny rule only refuses the call. The run goes on, <c>denied_actions</c> stays absent and stderr holds no notice. A failed start has status ERROR and an <c>AGY_ERROR</c> line on stderr. A usage limit text can carry a reset time, such as "Resets in 126h8m9s". A reset above 5 hours means a weekly limit. A reset of 5 hours or less means a session limit. A usage limit text without a reset time stays a usage limit.</remarks>
+/// <remarks>Each line is <c>{"event":"init|step_update|result","&lt;event&gt;":{...}}</c>. The reader takes the last <c>result</c> event: <c>response</c>, <c>conversation_id</c>, <c>duration_seconds</c>, <c>usage</c>, <c>error</c> and <c>denied_actions</c>. A refused call is a <c>step_update</c> with <c>step_type</c> "tool", <c>state</c> "ERROR" and a <c>tool_info.error.message</c> that starts "permission check failed". A call that no rule covers ends the run at once. The run has status SUCCESS, exit code 0, an empty <c>response</c> and an entry in <c>denied_actions</c>. Its stderr holds an "auto-denied" notice. The reader reports such a run as failed, even when <c>denied_actions</c> is absent. A deny rule only refuses the call. The run goes on, <c>denied_actions</c> stays absent and stderr holds no notice. A failed start has status ERROR and an <c>AGY_ERROR</c> line on stderr. A usage limit text can carry a reset time, such as "Resets in 126h8m9s". A reset above 5 hours means a weekly limit, because a session window lasts 5 hours. A reset of 5 hours or less can be either limit, so it stays a usage limit. A usage limit text without a reset time stays a usage limit too.</remarks>
 public static partial class AntigravityReplyReader
 {
     private const string PermissionDeniedPrefix = "permission check failed";
@@ -120,7 +120,7 @@ public static partial class AntigravityReplyReader
         {
             null => RunOutcome.UsageLimit,
             TimeSpan delay when delay > SessionWindow => RunOutcome.WeeklyLimit,
-            _ => RunOutcome.SessionLimit,
+            _ => RunOutcome.UsageLimit,
         };
     }
 

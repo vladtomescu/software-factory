@@ -9,7 +9,7 @@ public sealed record AntigravityPermissions(IReadOnlyList<string> Allow, IReadOn
 /// <summary>Turns the factory's rules into agy permission rules. It starts no process and reads the file system only to expand folder wildcards.</summary>
 /// <remarks>
 /// A path rule names a file, or a folder tree with a trailing <c>/**</c>, because agy path rules know only files and whole folder trees. A relative path starts at the client root. A <c>*</c> or <c>?</c> in a folder segment of an allow rule expands against the folders that exist at run start, one rule per match. A deny path takes no such wildcard, because a folder made during the run would escape it.
-/// agy anchors a <c>command(regex:...)</c> rule to the whole command line but does not split chained commands, so a <c>*</c> in a <c>Bash</c> allow rule becomes <see cref="SafeArguments"/> and never <c>.*</c>. In a deny rule a <c>*</c> becomes <c>.*</c>, so the deny covers every argument. Plain <c>Read</c> also allows three read-only commands with <see cref="FileArguments"/>, and none of them when a deny rule names a read path.
+/// agy anchors a <c>command(regex:...)</c> rule to the whole command line but does not split chained commands, so a <c>*</c> in a <c>Bash</c> allow rule becomes <see cref="SafeArguments"/> and never <c>.*</c>. In a deny rule a <c>*</c> becomes <c>.*</c>, so the deny covers every argument. Plain <c>Read</c> also allows three read-only commands with <see cref="FileArguments"/>, where <c>Select-String</c> takes <see cref="SearchArguments"/>, and none of them when a deny rule names a read path.
 /// Every run also denies writes to its start folder. A rule agy cannot enforce throws <see cref="ArgumentException"/> with a message that names the rule.
 /// </remarks>
 public static class AntigravityRules
@@ -32,15 +32,22 @@ public static class AntigravityRules
     /// <summary>Space-separated file arguments for the read-only commands of plain <c>Read</c>. They stay inside <see cref="SafeArguments"/>, so they carry no second command either.</summary>
     private static readonly string FileArguments = ToFileArguments();
 
+    /// <summary>The text of a search pattern inside single quotes: no quote of any kind, no backtick and no line break. PowerShell expands nothing inside single quotes, so the text stays one literal argument.</summary>
+    private const string PatternText = "[^'\"‘-‟`\\r\\n]*";
+
+    /// <summary>The arguments of <c>Select-String</c>: file arguments, or <c>-Pattern</c> with its text in single quotes as the first argument and file arguments after it. The free text stands only there, so <c>--</c> cannot turn it into a path.</summary>
+    private static readonly string SearchArguments = $"(-Pattern '{PatternText}'( {FileArguments})?|{FileArguments})";
+
     private const string Re2Metacharacters = @"\.+*?()|[]{}^$";
     private const string FolderTree = "/**";
     private const string PrefixMarker = ":*";
     private const string McpPrefix = "mcp__";
     private const string ReadAction = "read_file";
     private const string WriteAction = "write_file";
+    private const string SearchCommand = "Select-String";
 
     /// <summary>The read-only commands plain <c>Read</c> allows, because the agent has no list or search tool.</summary>
-    private static readonly string[] ReadCommands = ["Get-ChildItem", "Get-Content", "Select-String"];
+    private static readonly string[] ReadCommands = ["Get-ChildItem", "Get-Content", SearchCommand];
 
     /// <summary>Factory tools agy cannot enforce a rule for, and why.</summary>
     private static readonly Dictionary<string, string> RefusedTools = new(StringComparer.OrdinalIgnoreCase)
@@ -104,6 +111,30 @@ public static class AntigravityRules
         };
     }
 
+    /// <summary>Returns why agy cannot enforce an allow rule, or null. It checks the rule's shape only, so it works at load on the rule text of the client config. A malformed rule gets the problem text of <see cref="AllowListGuard.FindProblem(string)"/>.</summary>
+    public static string? FindAllowProblem(string rule)
+    {
+        string? shapeProblem = AllowListGuard.FindProblem(rule);
+        if (shapeProblem is not null)
+        {
+            return shapeProblem;
+        }
+
+        Split(rule.Trim(), out string tool, out string argument);
+        if (tool.StartsWith(McpPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return FindMcpProblem(tool, argument);
+        }
+
+        return tool.ToUpperInvariant() switch
+        {
+            "READ" when argument.Length == 0 => null,
+            "READ" or "WRITE" or "EDIT" => FindAllowPathProblem(argument.Replace('\\', '/')),
+            "BASH" => null,
+            _ => DescribeToolProblem(tool),
+        };
+    }
+
     /// <summary>Plain <c>Read</c> also allows the read-only commands with <see cref="FileArguments"/>, unless a deny rule names a read path: agy cannot tie a command to a path.</summary>
     private static IEnumerable<string> TranslateAllow(string rule, string clientRoot, bool deniesAReadPath, Func<string, string?>? driveTarget)
     {
@@ -118,7 +149,7 @@ public static class AntigravityRules
         return tool.ToUpperInvariant() switch
         {
             "READ" when argument.Length == 0 && deniesAReadPath => [$"{ReadAction}(*)"],
-            "READ" when argument.Length == 0 => [$"{ReadAction}(*)", .. ToReadCommandRules(FileArguments)],
+            "READ" when argument.Length == 0 => [$"{ReadAction}(*)", .. ReadCommands.Select(command => ToCommandRule(command + PrefixMarker, command == SearchCommand ? SearchArguments : FileArguments))],
             "READ" => ToPathRules(ReadAction, rule, argument, clientRoot, driveTarget),
             "WRITE" or "EDIT" => ToPathRules(WriteAction, rule, argument, clientRoot, driveTarget),
             "BASH" => [ToCommandRule(argument, SafeArguments)],
@@ -223,9 +254,15 @@ public static class AntigravityRules
             return "agy does not expand '~'. Write the full path.";
         }
 
-        if (path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':' && !path[2..].StartsWith('/'))
+        bool startsWithDrive = path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':';
+        if (startsWithDrive && !path[2..].StartsWith('/'))
         {
             return "A drive letter needs a '/' after the colon. agy cannot match a path from a drive's current folder.";
+        }
+
+        if (path.IndexOf(':', startsWithDrive ? 2 : 0) >= 0)
+        {
+            return "A colon stands only after a drive letter. agy cannot match a file stream or a provider path.";
         }
 
         if (path.StartsWith("//", StringComparison.Ordinal))

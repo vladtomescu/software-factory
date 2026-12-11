@@ -170,10 +170,10 @@ public sealed class AntigravityReplyReaderTests
     }
 
     [Theory]
-    [InlineData("Individual quota reached. Resets in 4h59m.", RunOutcome.SessionLimit)]
-    [InlineData("Individual quota reached. Resets in 5h0m0s.", RunOutcome.SessionLimit)]
+    [InlineData("Individual quota reached. Resets in 4h59m.", RunOutcome.UsageLimit)]
+    [InlineData("Individual quota reached. Resets in 5h0m0s.", RunOutcome.UsageLimit)]
     [InlineData("Individual quota reached. Resets in 5h0m1s.", RunOutcome.WeeklyLimit)]
-    [InlineData("Individual quota reached. Resets in 45m12s.", RunOutcome.SessionLimit)]
+    [InlineData("Individual quota reached. Resets in 45m12s.", RunOutcome.UsageLimit)]
     [InlineData("Individual quota reached.", RunOutcome.UsageLimit)]
     [InlineData("Weekly usage limit reached. Resets in 2h.", RunOutcome.WeeklyLimit)]
     [InlineData("5-hour usage limit reached. Resets in 100h.", RunOutcome.SessionLimit)]

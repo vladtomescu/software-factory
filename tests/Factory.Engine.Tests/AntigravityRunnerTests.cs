@@ -350,7 +350,7 @@ public sealed class AntigravityRunnerTests : IDisposable
     [Trait("Category", "Slow")]
     public async Task RunAsync_CheckAsksForSignIn_ReturnsLoginFailureAndDeletesTheStartFolder()
     {
-        PlayCheckReply("permissions-sign-in.json", 1);
+        PlayCheckReply("permissions-sign-in.json", 1, "permissions-sign-in.err");
 
         RunResult result = await CreateStubRunner().RunAsync(CreateRunRequest());
 
@@ -386,14 +386,16 @@ public sealed class AntigravityRunnerTests : IDisposable
         Assert.Empty(Directory.EnumerateFileSystemEntries(_startRoot));
     }
 
-    [Fact]
+    [SkippableFact]
     [Trait("Category", "Slow")]
     public async Task RunAsync_StartRootGivenByItsShortName_StartsAgyInTheLongPath()
     {
         string longRoot = ToLongPath(Path.Combine(_root, "start folder with a long name"));
+        string shortRoot = ToShortPath(longRoot);
+        Skip.If(string.Equals(shortRoot, longRoot, StringComparison.OrdinalIgnoreCase), "The temp drive gives no short names, so no start folder can have one.");
         PlayCheckReply("failed-start.err", 3);
 
-        await CreateStubRunner(ToShortPath(longRoot)).RunAsync(CreateRunRequest());
+        await CreateStubRunner(shortRoot).RunAsync(CreateRunRequest());
 
         JsonElement capture = ReadCapture();
         string settingsFile = capture.GetProperty("args").EnumerateArray().Select(argument => argument.GetString()!).Last();

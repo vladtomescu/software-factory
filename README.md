@@ -109,19 +109,23 @@ Codex and OpenCode load `AGENTS.md` from the worktree themselves. So the hard li
   - `Read`, `Write` or `Edit` deny rules, any `Bash(...)` or `PowerShell(...)` deny rule and a deny rule on `mcp__codex_apps*`. The engine refuses them at load and before each start.
   - A role MCP file and a settings file. The engine refuses them at run start.
   - `Bash(...)` allow rules are not enforced. Codex has no command allow-list. A run is limited on writes only: its sandbox keeps writes inside the worktree and the job folder.
+  - Codex runs each command in PowerShell 7 and loads the user's PowerShell profile. The profile's output lands in every command output.
+  - PowerShell shows no output and no exit code for a `.sh` file. So a role's commands must be commands that PowerShell 7 can run.
   - The child runs with the stored Codex login. The engine removes the `CODEX*` and `OPENAI*` variables and every API key variable.
 - OpenCode:
   - `PowerShell` rules, unknown tools, tools with an argument other than a path or `Bash`, `~` paths, a settings file and a model with no provider. The engine refuses them at run start, not at load. It checks deny rules at load and at run start.
   - `Bash(x)` allows exactly `x`. `Bash(x:*)` and `Bash(x*)` allow every command that starts with `x`.
+  - OpenCode's shell runs a `.sh` file. The agent sees its output and its exit code.
   - The run never gets `--auto`, so a call outside the rules is refused. The engine removes every API key variable, so it uses the stored OpenCode login or a free `opencode/*` model.
 - Antigravity:
   - The runner works on Windows only. It has not been tried on Linux or macOS, where agy matches commands differently.
-  - The engine refuses a `PowerShell`, `Glob`, `Grep`, `WebFetch`, `WebSearch` or `Skill` rule. It checks deny rules at load and before each start.
-  - It also refuses an MCP rule with arguments and a `~` path. It refuses a network path that starts with `//` and a path with `..`. It refuses a drive letter with no `/` after the colon.
+  - The engine refuses a `PowerShell`, `Glob`, `Grep`, `WebFetch`, `WebSearch` or `Skill` rule. It checks allow and deny rules at load and before each start.
+  - It also refuses an MCP rule with arguments and a `~` path. It refuses a network path that starts with `//` and a path with `..`. It refuses a drive letter with no `/` after the colon. It refuses any other colon in a path.
   - A `Read`, `Write` or `Edit` allow rule names a file or a folder tree with a trailing `/**`. A wildcard in a file name is refused.
   - A `*` or `?` in a folder segment of an allow rule expands at run start. It matches the folders that exist then.
   - A deny path takes no wildcard except a trailing `/**`, because a folder made during the run would escape it.
   - The engine refuses a role settings file and an MCP server with the SSE transport at run start.
+  - agy loads hooks only together with the user's personal rules, skills and global hooks. The run's agent file shuts all of them out, so no hook can run.
   - agy loads the user's global MCP servers next to the role's servers. So a global server refuses the start of a run with an MCP file.
   - Plugins can add MCP servers that the engine cannot list. Their tools still need an allow rule, so no call gets looser.
   - Antigravity starts in a new folder of the engine's own. It holds the agent file, the settings file and the MCP file.
@@ -142,6 +146,7 @@ Codex and OpenCode load `AGENTS.md` from the worktree themselves. So the hard li
   - A `*` in a `Bash` deny rule matches any arguments, so the deny covers every form of the command.
   - A plain `Read` rule, without a path, also allows `Get-ChildItem`, `Get-Content` and `Select-String`. agy has no list or search tool.
   - These three commands take file arguments only, with forward slashes. A provider drive such as `Env:` or `HKLM:` and a network path do not match.
+  - `Select-String` also takes `-Pattern '<text>'` as its first argument. The text holds any character except a quote, a backtick and a line break.
   - A `Read` deny rule with a path removes those three commands, because agy cannot tie a command to a path.
   - The engine removes every API key variable. It also removes each variable that starts with `AGY`, `ANTIGRAVITY`, `GOOGLE_GEMINI` or `GOOGLE_CLOUD`.
   - So agy uses its stored login.
