@@ -152,6 +152,8 @@ Codex and OpenCode load `AGENTS.md` from the worktree themselves. So the hard li
   - So agy uses its stored login.
   - A signed-out agy opens a sign-in page in the browser. So the check may start no process, and no page opens.
   - The signed-out check ends after 60 seconds. The job then waits for a login. Sign in with `agy login`.
+  - So give each antigravity role a time limit of two minutes or more. A limit of one minute ends the check first, and the job fails.
+  - Start the engine from a local session. Over SSH, agy ignores the stored login.
   - agy keeps every conversation on disk in `~/.gemini/antigravity-cli/`. Many runs fill that folder, so run `agy conversations clean` now and then.
 
 ### Script contract
