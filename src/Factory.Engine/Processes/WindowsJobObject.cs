@@ -6,11 +6,12 @@ using Microsoft.Win32.SafeHandles;
 namespace Factory.Engine.Processes;
 
 /// <summary>A Windows job object: it holds a process and every descendant, also a descendant whose parent already exited.</summary>
-/// <remarks>Kill-on-close also ends the members when the engine dies, because the operating system closes the handle then. The handle is not inheritable, so a child cannot keep the object alive.</remarks>
+/// <remarks>Kill-on-close also ends the members when the engine dies, because the operating system closes the handle then. The handle is not inheritable, so a child cannot keep the object alive. A member that may not start processes still gets its console host from Windows.</remarks>
 internal sealed class WindowsJobObject : IDisposable
 {
     private const int ExtendedLimitInformationClass = 9;
     private const uint KillOnJobClose = 0x00002000;
+    private const uint ActiveProcessLimitFlag = 0x00000008;
     private const uint KilledExitCode = 1;
 
     private readonly SafeFileHandle _handle;
@@ -21,7 +22,9 @@ internal sealed class WindowsJobObject : IDisposable
     }
 
     /// <exception cref="Win32Exception">Windows refused to create or configure the object.</exception>
-    public static WindowsJobObject Create(bool killOnClose)
+    /// <param name="killOnClose">True ends the members when the handle closes.</param>
+    /// <param name="mayStartProcesses">False makes Windows refuse each process that a member starts.</param>
+    public static WindowsJobObject Create(bool killOnClose, bool mayStartProcesses = true)
     {
         SafeFileHandle handle = CreateJobObjectW(IntPtr.Zero, null);
         if (handle.IsInvalid)
@@ -29,9 +32,9 @@ internal sealed class WindowsJobObject : IDisposable
             throw new Win32Exception(Marshal.GetLastPInvokeError());
         }
 
-        if (killOnClose)
+        if (killOnClose || !mayStartProcesses)
         {
-            ExtendedLimitInformation limits = new() { Basic = new BasicLimitInformation { LimitFlags = KillOnJobClose } };
+            ExtendedLimitInformation limits = new() { Basic = new BasicLimitInformation { LimitFlags = (killOnClose ? KillOnJobClose : 0) | (mayStartProcesses ? 0 : ActiveProcessLimitFlag), ActiveProcessLimit = 1 } };
             if (!SetInformationJobObject(handle, ExtendedLimitInformationClass, ref limits, (uint)Marshal.SizeOf<ExtendedLimitInformation>()))
             {
                 int error = Marshal.GetLastPInvokeError();

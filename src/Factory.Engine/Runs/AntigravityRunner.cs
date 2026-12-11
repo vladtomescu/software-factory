@@ -10,7 +10,7 @@ namespace Factory.Engine.Runs;
 /// <remarks>
 /// The start folder holds the agent file <c>.agents/agents/factory.md</c>, whose body is the role text, and the settings file of the run. The agent loads no customization of the user or of any folder, so no personal rules file and no hook shapes the run.
 /// The settings file sets the <c>default</c> mode, the <c>request-review</c> tool permission and the run's own rules, which replace the user's saved rules for that run. The run never gets a flag or a setting that approves calls outside its rules.
-/// Before the run, the <c>/permissions</c> check shows the rules in force per scope. An allow rule of another scope, or a rule of the run that agy does not show, refuses the start. The child gets no provider key and no agy or Google variable.
+/// Before the run, the <c>/permissions</c> check shows the rules in force per scope. An allow rule of another scope, or a rule of the run that agy does not show, refuses the start. The check may start no process, because a signed-out agy opens a sign-in page in the browser for each start. The child gets no provider key and no agy or Google variable.
 /// A role MCP file goes into the start folder as agy's <c>.agents/mcp_config.json</c>. agy then also loads the user's global MCP servers, so a global server refuses the start. The runner deletes the start folder when the run ends.
 /// </remarks>
 public sealed class AntigravityRunner : IAgentRunner
@@ -101,7 +101,7 @@ public sealed class AntigravityRunner : IAgentRunner
             using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             limit.CancelAfter(request.TimeLimit);
 
-            ChildProcessResult check = await ChildProcess.RunAsync(BuildStartInfo(BuildCheckArguments(settingsFile), startFolder), killOnClose: true, limit.Token);
+            ChildProcessResult check = await ChildProcess.RunAsync(BuildStartInfo(BuildCheckArguments(settingsFile), startFolder), killOnClose: true, limit.Token, mayStartProcesses: false);
             RunResult? refusal = ReadEnd(check, request.TimeLimit, cancellationToken) ?? ReadCheck(check, permissions);
             if (refusal is not null)
             {

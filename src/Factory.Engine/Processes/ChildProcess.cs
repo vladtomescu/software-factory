@@ -33,7 +33,8 @@ public static class ChildProcess
     /// <param name="startInfo">The file, arguments, folder and environment. The helper sets the redirects itself.</param>
     /// <param name="killOnClose">True ends all descendants when the run returns or the engine dies. False lets a descendant outlive the run; cancellation still kills it.</param>
     /// <param name="cancellationToken">Kills the child and its descendants.</param>
-    public static async Task<ChildProcessResult> RunAsync(ProcessStartInfo startInfo, bool killOnClose, CancellationToken cancellationToken)
+    /// <param name="mayStartProcesses">False makes Windows refuse each process the child starts, so the child cannot open a browser page.</param>
+    public static async Task<ChildProcessResult> RunAsync(ProcessStartInfo startInfo, bool killOnClose, CancellationToken cancellationToken, bool mayStartProcesses = true)
     {
         ArgumentNullException.ThrowIfNull(startInfo);
         startInfo.RedirectStandardInput = true;
@@ -46,7 +47,7 @@ public static class ChildProcess
         WindowsJobObject job;
         try
         {
-            job = WindowsJobObject.Create(killOnClose);
+            job = WindowsJobObject.Create(killOnClose, mayStartProcesses);
         }
         catch (Win32Exception ex)
         {

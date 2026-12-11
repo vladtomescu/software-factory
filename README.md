@@ -150,6 +150,8 @@ Codex and OpenCode load `AGENTS.md` from the worktree themselves. So the hard li
   - A `Read` deny rule with a path removes those three commands, because agy cannot tie a command to a path.
   - The engine removes every API key variable. It also removes each variable that starts with `AGY`, `ANTIGRAVITY`, `GOOGLE_GEMINI` or `GOOGLE_CLOUD`.
   - So agy uses its stored login.
+  - A signed-out agy opens a sign-in page in the browser. So the check may start no process, and no page opens.
+  - The signed-out check ends after 60 seconds. The job then waits for a login. Sign in with `agy login`.
   - agy keeps every conversation on disk in `~/.gemini/antigravity-cli/`. Many runs fill that folder, so run `agy conversations clean` now and then.
 
 ### Script contract

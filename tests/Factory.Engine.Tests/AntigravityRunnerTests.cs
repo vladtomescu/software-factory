@@ -362,6 +362,18 @@ public sealed class AntigravityRunnerTests : IDisposable
 
     [Fact]
     [Trait("Category", "Slow")]
+    public async Task RunAsync_CheckTriesToStartAProcess_WindowsRefusesTheProcess()
+    {
+        PlayCheckReply("permissions-sign-in.json", 1, "permissions-sign-in.err");
+        Environment.SetEnvironmentVariable("STUB_MODE", "try-child");
+
+        await CreateStubRunner().RunAsync(CreateRunRequest());
+
+        Assert.Equal("refused", File.ReadAllText(_capturePath + ".child-start"));
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
     public async Task RunAsync_CheckShowsARuleWithSignInText_ReturnsFailedThatNamesTheRule()
     {
         PlayCheckReply("permissions-sign-in-rule.json", 0);
