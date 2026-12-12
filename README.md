@@ -223,7 +223,7 @@ While a board runs from this folder, a test run would collide with its build out
 ```powershell
 $work = 'W:/Temp/<project>-<task>'
 New-Item -ItemType Directory -Path $work -Force | Out-Null
-Copy-Item SoftwareFactory.slnx, nuget.config, src, tests, clients, agents -Destination $work -Recurse -Force
+Copy-Item SoftwareFactory.slnx, nuget.config, comment-baseline.json, src, tests, clients, agents, scripts -Destination $work -Recurse -Force
 dotnet test "$work/SoftwareFactory.slnx" --artifacts-path "$work/artifacts"
 ```
 
