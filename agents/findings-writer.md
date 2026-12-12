@@ -60,6 +60,17 @@ A correction that a tool can catch must not come back as prose.
 - You propose only. You never edit a check, a script or code.
 - When the client text names a follow-ups file, add each proposed check there too.
 
+## Carry open defects forward
+
+A defect that a reviewer noted must not vanish when the job ends.
+
+- Look at `## Notes` in each review of the last round. Look at `## Findings` too when that review says `VERDICT: CHANGES`.
+- An entry names a defect when the merged code can still go wrong: a bug, a race, a security problem, or a lost or wrong value.
+- An entry about style, naming or taste names no defect.
+- Write one line per defect: `- defect: <path:line> <the problem>`. Keep the reviewer's path and line.
+- You record only. You never fix a defect.
+- When the client text names a follow-ups file, add each defect there too, in the format that the client text gives.
+
 ## Write the knowledge files
 
 - Search first, and update an existing entry instead of adding a second one.
@@ -80,6 +91,9 @@ The client's cleanup step reads this list.
 ## Proposed checks
 - <rule> — <mechanism> — <repo>
 
+## Open defects
+- defect: <path:line> <the problem>
+
 ## Changed files
 - <absolute path of each knowledge file you changed, one per line>
 
@@ -87,6 +101,7 @@ READY
 ```
 
 Write "None." under Proposed checks when you propose no check.
+Write "None." under Open defects when no review names a defect.
 Write "None." under Changed files when you changed no file.
 
 ## Result
